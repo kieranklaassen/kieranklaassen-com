@@ -1,55 +1,18 @@
-import { memo, useEffect, useRef, useState, type CSSProperties, type PointerEvent } from 'react'
+import { useEffect, useRef, useState, type PointerEvent } from 'react'
 import { useUnfold } from '../looks/fold'
-import { seeded } from '../watercolor/pigments'
 import { anchor, blocksOf, place } from './anchor'
-import { hits, inkOf, pressed, type Point, type Stroke } from './ink'
+import { drawn, Grains, Ink } from './drawn'
+import { hits, pressed, type Point, type Stroke } from './ink'
 import { colours as keptColours, FIRST_COLOURS, keepChange, keepColours, keptInk, withChange, type Change, type Colours } from './kept'
-import { PenPicture } from './pen_pictures'
-import { PEN_NAMES, PENS, type Pen, type PenName, type Tool } from './pens'
+import { PENS, type Pen, type PenName, type Tool } from './pens'
+import { Tray } from './tray'
 
-const TOOLS: Tool[] = [...PEN_NAMES, 'eraser']
 const RUBBER = 9
 // Nearer than this to the point before, a point says nothing.
 const NEAR = 1.4
-const GRAIN = 26
 
-const titleOf = (tool: Tool) => (tool === 'eraser' ? 'Eraser' : PENS[tool].title)
 // A page that is not served securely has no randomUUID.
 const newId = () => Date.now().toString(36) + Math.random().toString(36).slice(2)
-const grainOf = (colour: string) => `wc-grain-${colour.slice(1)}`
-
-const SPECKS = (() => {
-  const random = seeded(7)
-  return Array.from({ length: 420 }, () => `M${(random() * GRAIN).toFixed(1)} ${(random() * GRAIN).toFixed(1)}h${(0.4 + 0.5 * random()).toFixed(1)}v0.7h-0.5z`).join('')
-})()
-
-/** Graphite catches on the paper's tooth and leaves the rest bare. */
-const Grains = memo(function Grains() {
-  return (
-    <defs>
-      {PENS.pencil.colours.map(([, colour]) => (
-        <pattern key={colour} id={grainOf(colour)} width={GRAIN} height={GRAIN} patternUnits="userSpaceOnUse">
-          <path d={`M0 0h${GRAIN}v${GRAIN}H0z`} fill={colour} opacity="0.62" />
-          <path d={SPECKS} fill={colour} />
-        </pattern>
-      ))}
-    </defs>
-  )
-})
-
-/** How a pen's ink is drawn, for what is drawn and for what is being drawn. */
-function drawn(name: PenName, colour: string, points: Point[]) {
-  const pen = PENS[name]
-  const { d, width } = inkOf(pen, points)
-  const paint = pen.grain ? `url(#${grainOf(colour)})` : colour
-  return width
-    ? { d, fill: 'none', stroke: paint, strokeWidth: width, strokeLinecap: pen.chisel ? ('butt' as const) : ('round' as const), strokeLinejoin: 'round' as const, opacity: pen.opacity }
-    : { d, fill: paint, opacity: pen.opacity }
-}
-
-const Ink = memo(function Ink({ stroke, pieces }: { stroke: Stroke; pieces: Point[][] }) {
-  return pieces.map((points, i) => <path key={i} data-stroke={stroke.id} {...drawn(stroke.pen, stroke.colour, points)} />)
-})
 
 interface Rubbing {
   pointer: number
@@ -249,7 +212,6 @@ export function Pens({ path }: { path: string }) {
 
   const pen = held === 'eraser' ? undefined : held
   const inked = strokes.length > 0 || live !== undefined
-  const colourOf = (tool: Tool) => (tool === 'eraser' ? '' : chosen[tool])
 
   return (
     <>
@@ -265,44 +227,19 @@ export function Pens({ path }: { path: string }) {
           </svg>
         )}
       </div>
-      <div className="wc-pens" role="group" aria-label="Pens">
-        {open && (
-          <div className="wc-tray">
-            <div className="wc-stand">
-              {TOOLS.map((tool) => (
-                <button key={tool} type="button" className="wc-pen" aria-pressed={held === tool} aria-label={titleOf(tool)} title={titleOf(tool)} onClick={() => take(tool)}>
-                  <PenPicture tool={tool} colour={colourOf(tool)} />
-                </button>
-              ))}
-            </div>
-            <div className="wc-inks">
-              {pen &&
-                PENS[pen].colours.map(([name, colour]) => (
-                  <button key={colour} type="button" className="wc-dip" aria-pressed={chosen[pen] === colour} aria-label={`${name} ink`} title={name} style={{ '--dip': colour } as CSSProperties} onClick={() => dip(pen, colour)} />
-                ))}
-              <span className="wc-back-out">
-                <button type="button" disabled={!done.current.length} onClick={undo}>
-                  Undo
-                </button>
-                <button type="button" disabled={!strokes.length} onClick={clear}>
-                  Clear page
-                </button>
-              </span>
-            </div>
-          </div>
-        )}
-        <div className="wc-row">
-          <button type="button" className="wc-hold" aria-expanded={open} aria-label={held ? `Pens, holding the ${titleOf(held).toLowerCase()}` : 'Pens'} onClick={unfold}>
-            <PenPicture tool={held ?? 'pencil'} colour={colourOf(held ?? 'pencil')} />
-            <span>{held ? titleOf(held) : 'Pens'}</span>
-          </button>
-          {held && (
-            <button type="button" className="wc-down" onClick={putDown}>
-              Put down
-            </button>
-          )}
-        </div>
-      </div>
+      <Tray
+        open={open}
+        held={held}
+        chosen={chosen}
+        undoable={done.current.length > 0}
+        clearable={strokes.length > 0}
+        onUnfold={unfold}
+        onTake={take}
+        onDip={dip}
+        onUndo={undo}
+        onClear={clear}
+        onPutDown={putDown}
+      />
     </>
   )
 }

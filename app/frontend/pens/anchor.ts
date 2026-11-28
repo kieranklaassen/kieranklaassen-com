@@ -7,6 +7,8 @@ export interface Box {
   h: number
 }
 
+type Spot = [x: number, y: number]
+
 const BLOCKS = 'h1, h2, h3, h4, p, li, pre, blockquote, figure, img, iframe, time, .wc-picture'
 const NOT_BLOCKS = '.wc-pens, .wc-sound, .wc-chooser, .painted-sheet'
 const STARTS = 48
@@ -27,7 +29,7 @@ function boxIn(shell: HTMLElement) {
   return ({ left, top, width, height }: DOMRect): Box => ({ x: left - from.left, y: top - from.top, w: width, h: height })
 }
 
-function boundsOf(points: Point[]): Box {
+function boundsOf(points: (Point | Spot)[]): Box {
   let [left, top, right, bottom] = [Infinity, Infinity, -Infinity, -Infinity]
   for (const [x, y] of points) {
     left = Math.min(left, x)
@@ -37,6 +39,8 @@ function boundsOf(points: Point[]): Box {
   }
   return { x: left, y: top, w: right - left, h: bottom - top }
 }
+
+const cornersOf = ({ x, y, w, h }: Box): Spot[] => [[x, y], [x + w, y + h]]
 
 function centreOf(points: Point[]) {
   const { x, y, w, h } = boundsOf(points)
@@ -76,8 +80,7 @@ export function linesOf(rects: DOMRect[]): Box[] {
     const line = lines.at(-1)
     const middle = (top + bottom) / 2
     if (line && middle > line.y && middle < line.y + line.h) {
-      const y = Math.min(line.y, top)
-      lines[lines.length - 1] = { x: Math.min(line.x, left), y, w: Math.max(line.x + line.w, right) - Math.min(line.x, left), h: Math.max(line.y + line.h, bottom) - y }
+      lines[lines.length - 1] = boundsOf([...cornersOf(line), [left, top], [right, bottom]])
     } else lines.push({ x: left, y: top, w: right - left, h: bottom - top })
   }
   return lines
@@ -105,10 +108,7 @@ function wordsAlong(points: Point[], block: HTMLElement, box: Box, boxOf: (rect:
   if (!line) return undefined
   const along = letters.filter((one) => reaching(one) && Math.abs(one.box.y - line.box.y) < line.box.h / 2)
   if (along.length < 2) return undefined
-  const x = Math.min(...along.map((one) => one.box.x))
-  const y = Math.min(...along.map((one) => one.box.y))
-  const w = Math.max(...along.map((one) => one.box.x + one.box.w)) - x
-  const h = Math.max(...along.map((one) => one.box.y + one.box.h)) - y
+  const { x, y, w, h } = boundsOf(along.flatMap((one) => cornersOf(one.box)))
   return { from: along[0].at, to: along[along.length - 1].at + 1, x: x - box.x, y: y - box.y, w, h }
 }
 
