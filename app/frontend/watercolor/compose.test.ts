@@ -588,6 +588,8 @@ describe('DOM helpers and Compose functions', () => {
   })
 
   it('estuary paints the banks in the color of the piece on the sheet', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1_000_000)
     const inks = (key?: string) =>
       estuary({
         width: 1600,
