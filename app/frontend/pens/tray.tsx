@@ -21,7 +21,6 @@ interface Props {
   onPutDown: () => void
 }
 
-/** The pens as they stand in their corner of the window, and the buttons that go with them. */
 export function Tray({ open, held, chosen, undoable, clearable, onUnfold, onTake, onDip, onUndo, onClear, onPutDown }: Props) {
   const pen = held === 'eraser' ? undefined : held
   const colourOf = (tool: Tool) => (tool === 'eraser' ? '' : chosen[tool])
