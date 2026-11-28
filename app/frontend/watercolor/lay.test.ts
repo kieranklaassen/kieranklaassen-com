@@ -801,6 +801,181 @@ describe('laySheet', () => {
       expect(view?.warmth).toBeCloseTo((0.5 + 3 * 0.95) / 4)
     })
 
+    it.each([
+      ['a link', 'a'],
+      ['a button', 'button'],
+      ['a field', 'input'],
+      ['code', 'pre'],
+    ])('throws no paint when %s is pressed', async (_, tag) => {
+      const { shell } = await laid([makeWash()])
+      const pressed = document.createElement(tag)
+      shell.append(pressed)
+      const hears = vi.fn()
+      ear.hears = hears
+
+      pressed.dispatchEvent(point('click', 500, 500))
+      expect(hears).not.toHaveBeenCalled()
+      shell.dispatchEvent(point('click', 500, 500))
+      expect(hears).toHaveBeenCalledWith(expect.objectContaining({ gesture: 'splash' }))
+    })
+
+    it('throws no paint at a wash, with another button, or while somebody selects what is written', async () => {
+      const { shell } = await laid([makeWash()])
+      const hears = vi.fn()
+      ear.hears = hears
+
+      shell.dispatchEvent(point('click', 100, 120))
+      shell.dispatchEvent(new PointerEvent('click', { bubbles: true, button: 2, clientX: 500, clientY: 500 }))
+      const selection = vi.spyOn(window, 'getSelection').mockReturnValue({ isCollapsed: false } as Selection)
+      shell.dispatchEvent(point('click', 500, 500))
+      expect(hears).not.toHaveBeenCalled()
+
+      selection.mockReturnValue({ isCollapsed: true } as Selection)
+      shell.dispatchEvent(point('click', 500, 500))
+      expect(hears).toHaveBeenCalledTimes(1)
+    })
+
+    it('takes the oldest splash off the paper when a thirteenth is thrown', async () => {
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 1500 })
+      const washes = [makeWash()]
+      const { shell } = await laid(washes)
+      const throwAt = (x: number, y: number) => {
+        shell.dispatchEvent(point('click', x, y))
+        runFrames(20_000)
+      }
+      throwAt(500, 120)
+      const oldest = washes.slice(1)
+      expect(oldest.length).toBeGreaterThan(0)
+      for (let i = 0; i < 11; i++) throwAt(500, 1400)
+      const shown = () => fakePainter.paint.mock.lastCall?.[3] as Wash[]
+      expect(shown()).toEqual(expect.arrayContaining(oldest))
+
+      fakePainter.paint.mockClear()
+      throwAt(500, 1400)
+      expect(shown().filter((wash) => oldest.includes(wash))).toEqual([])
+      expect(shown().length).toBeGreaterThan(1)
+      expect(fakePainter.paint.mock.calls.map(([, tile]) => tile.y)).toContain(0) // where it was is painted over
+    })
+
+    it('drops water where a mouse comes into a wash, once, and where a finger presses but not where it moves', async () => {
+      await laid([makeWash()])
+      const hears = vi.fn()
+      ear.hears = hears
+      const by = (type: string, pointerType: string) => {
+        hears.mockClear()
+        window.dispatchEvent(new PointerEvent(type, { bubbles: true, pointerType, clientX: 100, clientY: 120 }))
+        return hears.mock.calls.length
+      }
+      expect(by('pointermove', 'touch')).toBe(0)
+      expect(by('pointermove', 'mouse')).toBe(1)
+      expect(by('pointermove', 'mouse')).toBe(0)
+      expect(by('pointerdown', 'touch')).toBe(1)
+    })
+
+    it('rains on nothing when no open wash is in the window', async () => {
+      const { shell } = await laid([makeWash({ still: true }), makeWash({ w: 10 }), makeWash()])
+      const sheet = shell.firstElementChild!
+      const here = sheet.getBoundingClientRect()
+      const hears = vi.fn()
+      ear.hears = hears
+      vi.mocked(sheet.getBoundingClientRect).mockReturnValue({ ...here, top: 3000 })
+      window.dispatchEvent(new Event('wc:rain'))
+      vi.mocked(sheet.getBoundingClientRect).mockReturnValue({ ...here, top: -3000 })
+      window.dispatchEvent(new Event('wc:rain'))
+      expect(hears).not.toHaveBeenCalled()
+      expect(rafQueue.size).toBe(0)
+
+      vi.mocked(sheet.getBoundingClientRect).mockReturnValue(here)
+      vi.spyOn(Math, 'random').mockReturnValue(0)
+      window.dispatchEvent(new Event('wc:rain'))
+      expect(hears).toHaveBeenCalledTimes(1)
+      expect(hears.mock.calls[0][0].size).toBeCloseTo(120 / 700) // on the wash that is large enough
+    })
+
+    it('has no light or warmth to tell where the window holds no paint', async () => {
+      await laid([makeWash({ kind: Kind.Pencil }), makeWash({ y: 5000 })])
+      expect(ear.view?.()).toBeUndefined()
+    })
+
+    it('paints the page again from bare paper, with no drops, and leaves what is flooded', async () => {
+      const link = document.createElement('a')
+      const early = makeWash()
+      const late = makeWash({ x: 300, delay: 1000 })
+      const flooded = makeWash({ x: 600, flood: link })
+      const { shell } = await laid([early, late, flooded])
+      shell.append(link)
+      window.dispatchEvent(point('pointerdown', 100, 120))
+      link.dispatchEvent(point('pointerover', 620, 120))
+      runFrames(20_000)
+      expect([early.grow, late.grow, flooded.grow]).toEqual([1, 1, 1])
+      expect(early.drop).toBeDefined()
+
+      window.dispatchEvent(new Event('wc:again'))
+      expect([early.grow, late.grow, flooded.grow]).toEqual([0, 0, 1])
+      expect(early.drop).toBeUndefined()
+
+      runFrames(30_000)
+      runFrames(30_900)
+      expect(early.grow).toBeGreaterThan(0.5)
+      expect(late.grow).toBe(0) // it waits as long as it did at first
+      runFrames(40_000)
+      expect([early.grow, late.grow, flooded.grow]).toEqual([1, 1, 1])
+    })
+
+    it('under reduced motion lets rain and strokes sound without a drop, leads without gliding and floods at once', async () => {
+      reducedMotion = true
+      const link = document.createElement('a')
+      const staff = document.createElement('div')
+      staff.dataset.paint = 'staff'
+      const stroke = document.createElement('i')
+      staff.append(stroke)
+      const article = document.createElement('div')
+      article.dataset.of = 'article'
+      const to = document.createElement('p')
+      to.scrollIntoView = vi.fn()
+      const wash = makeWash({ leads: to, stands: stroke })
+      const flooded = makeWash({ x: 600, flood: link })
+      const { shell } = await laid([wash, flooded])
+      shell.append(link, staff, article)
+      const hears = vi.fn()
+      ear.hears = hears
+
+      window.dispatchEvent(new Event('wc:rain'))
+      expect(hears).toHaveBeenCalledWith(expect.objectContaining({ gesture: 'rain' }))
+      stroke.dispatchEvent(new Event('wc:heard', { bubbles: true }))
+      runFrames(12_000)
+      expect(wash.drop).toBeUndefined()
+
+      article.dispatchEvent(point('click', 100, 120))
+      expect(to.scrollIntoView).toHaveBeenCalledWith({ behavior: 'auto', block: 'center' })
+
+      link.dispatchEvent(point('pointerover', 620, 120))
+      runFrames(10_001)
+      expect(flooded.grow).toBe(1)
+    })
+
+    it('floods a link that is tabbed to, and keeps it wet while the pointer moves about inside it', async () => {
+      const link = document.createElement('a')
+      const inside = document.createElement('span')
+      link.append(inside)
+      const wash = makeWash({ flood: link, from: [0.5, 0.5] })
+      const { shell } = await laid([wash])
+      shell.append(link)
+
+      link.dispatchEvent(new FocusEvent('focusin', { bubbles: true }))
+      runFrames(10_900)
+      expect(wash.grow).toBe(1)
+      expect(wash.from).toEqual([0.5, 0.5])
+
+      link.dispatchEvent(new PointerEvent('pointerout', { bubbles: true, relatedTarget: inside }))
+      runFrames(20_000)
+      expect(wash.grow).toBe(1)
+
+      link.dispatchEvent(new FocusEvent('focusout', { bubbles: true }))
+      runFrames(20_000)
+      expect(wash.grow).toBe(0)
+    })
+
     it('listens to nothing after it leaves', async () => {
       const link = document.createElement('a')
       const { shell, leave } = await laid([makeWash({ flood: link, stands: link }), makeWash()])
@@ -819,6 +994,170 @@ describe('laySheet', () => {
       expect(hears).not.toHaveBeenCalled()
       expect(performance.now).not.toHaveBeenCalled()
       expect(rafQueue.size).toBe(0)
+    })
+  })
+
+  describe('down a long page', () => {
+    async function lay(washes: Wash[], { width = 1000, height = 8000, top = 0, more = {} as Partial<Composition> } = {}) {
+      const { shell, sheet } = makeSheet({ width, height })
+      const rect = sheet.getBoundingClientRect()
+      const scrollTo = (y: number) => {
+        vi.mocked(sheet.getBoundingClientRect).mockReturnValue({ ...rect, top: -y })
+        window.dispatchEvent(new Event('scroll'))
+      }
+      vi.mocked(sheet.getBoundingClientRect).mockReturnValue({ ...rect, top: -top })
+      const compose = vi.fn<Compose>(() => ({ washes, paper: [1, 1, 1], ...more }))
+      track(laySheet(sheet, compose, 17))
+      painterReady.resolve(true)
+      fontsReady.resolve()
+      await flushMicrotasks()
+      const canvases = () => [...sheet.querySelectorAll('canvas')]
+      const shown = () => canvases().filter((canvas) => canvas.width > 0).map((canvas) => parseFloat(canvas.style.top))
+      return { shell, compose, scrollTo, canvases, shown }
+    }
+
+    it('paints what is in the window first, then what is near it a tile a frame', async () => {
+      const { shown } = await lay([], { top: 2000 })
+      runFrames(0)
+      const first = shown()
+      expect(first).toEqual(expect.arrayContaining([1536, 2048, 2560]))
+      expect(first).toHaveLength(4)
+      runFrames(16)
+      expect(shown()).toEqual([1024, 1536, 2048, 2560, 3072])
+      runFrames(32)
+      expect(rafQueue.size).toBe(0)
+    })
+
+    it('gives up the tiles that are far behind, and paints them when the reader comes back', async () => {
+      const { shown, scrollTo } = await lay([])
+      runFrames(0)
+      runFrames(16)
+      expect(shown()).toContain(0)
+      scrollTo(1500)
+      runFrames(32)
+      expect(shown()).toContain(0) // not far enough
+      scrollTo(6000)
+      runFrames(48)
+      expect(shown()).not.toContain(0)
+      scrollTo(0)
+      fakePainter.paint.mockClear()
+      runFrames(64)
+      expect(shown()).toContain(0)
+      expect(fakePainter.paint.mock.calls.map(([, tile]) => tile.y)).toContain(0)
+    })
+
+    it('lays a wash when it is first seen, sooner than it would have been at the start', async () => {
+      const wash = makeWash({ y: 3000, delay: 1000 })
+      const { scrollTo } = await lay([wash])
+      runFrames(0)
+      runFrames(5000)
+      expect(wash.grow).toBe(0)
+      scrollTo(2800)
+      runFrames(10_000)
+      expect(wash.grow).toBe(0)
+      runFrames(10_800)
+      expect(wash.grow).toBeGreaterThan(0)
+    })
+
+    it('sounds a letter as a letter, a lone letter as a square, a pencil line light and small, and nothing below the window', async () => {
+      const hears = vi.fn()
+      ear.hears = hears
+      const unseen = makeWash({ y: 830 })
+      await lay([
+        makeWash({ kind: Kind.Letter, index: 3 }),
+        makeWash({ kind: Kind.Letter }),
+        makeWash({ kind: Kind.Pencil, ink: [0, 0, 0] }),
+        unseen,
+      ])
+      runFrames(0)
+      const heard = hears.mock.calls.map(([one]) => one)
+      expect(heard.map((one) => one.gesture)).toEqual(['letter', 'square', 'square'])
+      expect(heard[0].index).toBe(3)
+      expect(heard[2].light).toBe(1)
+      expect(heard[2].size).toBeLessThan(heard[1].size / 5)
+      expect(unseen.grow).toBeGreaterThan(0)
+    })
+
+    it('measures what asks for paint from the corner of the sheet', async () => {
+      const { shell, sheet } = makeSheet()
+      vi.mocked(sheet.getBoundingClientRect).mockReturnValue({ ...sheet.getBoundingClientRect(), left: 10, top: -100 })
+      const keyed = document.createElement('h1')
+      keyed.dataset.paint = 'title'
+      keyed.dataset.key = 'a-slug'
+      keyed.textContent = 'A title'
+      const bare = document.createElement('h2')
+      bare.dataset.paint = 'heading'
+      bare.textContent = 'Thoughts'
+      shell.append(keyed, document.createElement('p'), bare)
+      vi.spyOn(keyed, 'getBoundingClientRect').mockReturnValue({ ...keyed.getBoundingClientRect(), left: 60, top: 40, width: 300, height: 80 })
+      const compose = vi.fn<Compose>(() => ({ washes: [], paper: [1, 1, 1] }))
+      track(laySheet(sheet, compose, 17))
+      painterReady.resolve(true)
+      fontsReady.resolve()
+      await flushMicrotasks()
+
+      const boxes = compose.mock.calls[0][0].boxes()
+      expect(boxes).toHaveLength(2)
+      expect(boxes[0]).toEqual({ name: 'title', key: 'a-slug', element: keyed, x: 50, y: 140, w: 300, h: 80 })
+      expect(boxes[1]).toMatchObject({ name: 'heading', key: 'Thoughts' })
+    })
+
+    it('gives the painter the course and the mask the page is composed with', async () => {
+      const course = { step: 12, points: new Float32Array(4) }
+      const mask = { width: 2, height: 1, field: new Uint8Array(2) }
+      await lay([], { more: { course, mask } })
+      expect(fakePainter.setCourse).toHaveBeenCalledWith(course)
+      expect(fakePainter.setMask).toHaveBeenCalledWith(2, 1, mask.field)
+    })
+
+    it('composes again when the page takes another size, with the paint already dry', async () => {
+      const washes = [makeWash()]
+      const { shell, compose, canvases } = await lay(washes, { height: 800 })
+      runFrames(0)
+      runFrames(5000)
+      const { callback } = FakeResizeObserver.instances[0]
+      callback([], {} as ResizeObserver)
+      expect(rafQueue.size).toBe(0) // the same size
+
+      Object.defineProperty(shell, 'clientWidth', { configurable: true, value: 600 })
+      const before = canvases()
+      callback([], {} as ResizeObserver)
+      callback([], {} as ResizeObserver)
+      runFrames(6000)
+      expect(compose).toHaveBeenCalledTimes(2)
+      expect(compose.mock.lastCall?.[0].width).toBe(600)
+      expect(washes[0].grow).toBe(1)
+      expect(canvases()).toHaveLength(2)
+      expect(canvases().some((canvas) => before.includes(canvas))).toBe(false)
+    })
+
+    it('paints as sharp as the screen, but no sharper than watercolor needs', async () => {
+      Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 1.5 })
+      const sharp = await lay([])
+      runFrames(0)
+      expect(sharp.canvases()[0].width).toBe(1500)
+
+      Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 3 })
+      const sharper = await lay([])
+      runFrames(0)
+      expect(sharper.canvases()[0].width).toBe(1750)
+    })
+
+    it('paints a whole board dry, a tile a frame, and coarser the larger it is', async () => {
+      Object.defineProperty(window, 'innerHeight', { configurable: true, value: 2000 })
+      Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 2 })
+      const wash = makeWash()
+      const { shown, canvases } = await lay([wash], { height: 2000 })
+      expect(wash.grow).toBe(1)
+      for (let tiles = 1; tiles <= 4; tiles++) {
+        runFrames(tiles)
+        expect(shown()).toHaveLength(tiles)
+      }
+      expect(canvases()[0].width).toBe(1000)
+
+      const larger = await lay([], { height: 24_000 })
+      runFrames(10)
+      expect(larger.canvases()[0].width).toBe(500)
     })
   })
 })

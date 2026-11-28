@@ -4,6 +4,7 @@ import { around, book, paintedTitle, river, wide } from './article'
 import { PAPER, type Composition, type Page, type PaintBox } from './compose'
 import { Cutter } from './mask'
 import { Kind, type RGB, type Rect, type Wash } from './painter'
+import { WHOLE } from './picture_core'
 import { seeded } from './pigments'
 
 function setRect(element: Element, rect: Rect) {
@@ -534,5 +535,52 @@ describe('article compositions', () => {
     expect(narrow.mask).toBeDefined()
     expectValidWashes(narrow.washes)
     expect(narrow.washes.some((w) => w.kind === Kind.Bank)).toBe(true)
+  })
+
+  it('book paints no initial where the words open with something other than a letter', () => {
+    stubCanvasAndRanges()
+    const { washes } = book(makeArticlePage({ width: 1200, height: 1600 }))
+    expectValidWashes(washes)
+    expect(washes.filter((w) => w.y > 560 && w.y < 640 && w.x < 360)).toEqual([])
+  })
+
+  it.each([1280, 580])('wide keeps its squares off the title and the menu (%i wide)', (width) => {
+    stubCanvasAndRanges()
+    const page = makeArticlePage({ width, height: 1600 })
+    const boxes = page.boxes().map((box) => (box.name === 'picture' ? { ...box, y: 0, h: 500 } : box))
+    const { washes } = wide({ ...page, boxes: () => boxes })
+    const squares = washes.filter((w) => w.kind === Kind.Square && w.y < 480)
+    expect(squares.length).toBeGreaterThan(20)
+    for (const box of boxes.filter(({ name }) => name === 'title' || name === 'nav')) {
+      expect(squares.filter((w) => w.x < box.x + box.w && w.x + w.w > box.x && w.y < box.y + box.h && w.y + w.h > box.y)).toEqual([])
+    }
+  })
+
+  // each drawing is measured once, so one that is to run off has a slug of its own
+  it.each([
+    { width: 1280, height: 400, inside: 'tool-tailor', off: 'unlocking-ideas' },
+    { width: 580, height: 452, inside: 'enthusiasm', off: 'silencing-your-inner-critic' },
+  ])('wide takes a picture that runs off its sheet to the edge of a window $width wide, and keeps another inside', ({ width, height, inside, off }) => {
+    const reach = (shape: Rect, slug: string) => {
+      stubCanvasAndRanges(shape)
+      const page = makeArticlePage({ width, height: 1600, slug })
+      const boxes = page.boxes().filter(({ name }) => name !== 'title' && name !== 'picture')
+      const { washes } = wide({ ...page, boxes: () => [...boxes, makeBox('title', { x: 24, y: 0, w: 10, h: 10 }, slug), makeBox('picture', { x: 0, y: 60, w: width, h: height }, slug)] })
+      const drawn = washes.filter((w) => w.kind === Kind.Letter && w.y < 60 + height)
+      expect(drawn.length).toBeGreaterThan(0)
+      return Math.max(...drawn.map((w) => w.x + w.w))
+    }
+    expect(reach({ x: 20, y: 15, w: WHOLE.across - 22, h: 40 }, inside)).toBeLessThan(width)
+    expect(reach({ x: 20, y: 15, w: WHOLE.across - 20, h: 40 }, off)).toBeGreaterThanOrEqual(width)
+  })
+
+  it.each([
+    ['wide', wide],
+    ['around', around],
+  ])('%s hangs nothing in margins too narrow for it', (_, compose) => {
+    stubCanvasAndRanges()
+    const { washes } = compose(makeArticlePage({ width: 902, height: 2000 }))
+    expect(washes.length).toBeGreaterThan(0)
+    expect(washes.filter((w) => w.kind === Kind.Letter && w.y > 540)).toEqual([])
   })
 })
