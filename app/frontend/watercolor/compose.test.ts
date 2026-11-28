@@ -572,6 +572,37 @@ describe('DOM helpers and Compose functions', () => {
     expectValidWashes(narrow.washes)
   })
 
+  it('estuary leaves a creek where no stream is marked, and lets it wind less past a sheet', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1_000_000)
+    const creek = (boxes: PaintBox[]) => {
+      const { course } = estuary({ width: 1600, height: 1200, shell: makeShell(1600, 1200), boxes: () => boxes, random: seeded(5) })
+      const points = Array.from({ length: course!.points.length / 2 }, (_, i) => ({ middle: course!.points[i * 2], half: course!.points[i * 2 + 1] }))
+      return { half: Math.min(...points.map((one) => one.half)), off: Math.max(...points.map((one) => Math.abs(one.middle - 800))) }
+    }
+    const open = creek([])
+    const past = creek([makeBox('sheet', { x: 465, y: 100, w: 670, h: 900 })])
+    expect(open.half).toBeGreaterThan(335) // room on both sides of a sheet
+    expect(past.half).toBeGreaterThan(335)
+    expect(past.off).toBeLessThan(open.off * 0.6)
+  })
+
+  it('estuary paints the banks in the color of the piece on the sheet', () => {
+    vi.useFakeTimers()
+    vi.setSystemTime(1_000_000)
+    const inks = (key?: string) =>
+      estuary({
+        width: 1600,
+        height: 900,
+        shell: makeShell(1600, 900),
+        boxes: () => (key ? [makeBox('sheet', { x: 465, y: 100, w: 670, h: 600 }, key)] : []),
+        random: seeded(5),
+      }).washes.map((wash) => wash.ink[0] - wash.ink[2])
+    const spread = (values: number[]) => Math.max(...values) - Math.min(...values)
+    const own = inks('capturing-flow')
+    expect(spread(own)).toBeLessThan(spread(inks()) * 0.8)
+  })
+
   it('score composes deterministic washes from swatches, staff, notes, ticks, and phrases', () => {
     vi.spyOn(HTMLCanvasElement.prototype, 'getContext').mockReturnValue(null)
 

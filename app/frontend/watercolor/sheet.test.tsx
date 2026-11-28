@@ -188,4 +188,28 @@ describe('PaintedSheet', () => {
     act(() => root.unmount())
     expect(cleanup).toHaveBeenCalledTimes(1)
   })
+
+  it.each(['page', 'name', 'estuary', 'score', 'mosaic'] as const)('loads the composer of a page that is one room (%s)', async (room) => {
+    const loadSpy = vi.spyOn(rooms, 'loadCompose')
+
+    act(() => root.render(<PaintedSheet room={{ head: room, body: room }} page="/about" />))
+
+    expect(loadSpy).toHaveBeenCalledWith({ head: room, body: room })
+    expect(await mocks.laySheet.mock.calls[0][1]).toBe(await loadSpy.mock.results[0].value)
+  })
+
+  it('lays nothing on a page without a room, and takes up the paint when the look leaves', () => {
+    const cleanup = vi.fn()
+    mocks.laySheet.mockReturnValue(cleanup)
+
+    act(() => root.render(<PaintedSheet page="/" />))
+    expect(container.querySelector('.painted-sheet')).not.toBeNull()
+    expect(mocks.laySheet).not.toHaveBeenCalled()
+
+    act(() => root.render(<PaintedSheet room={{ head: 'mosaic', body: 'mosaic' }} page="/" />))
+    expect(mocks.laySheet).toHaveBeenCalledTimes(1)
+    act(() => root.render(<PaintedSheet page="/" />))
+    expect(mocks.laySheet).toHaveBeenCalledTimes(1)
+    expect(cleanup).toHaveBeenCalledTimes(1)
+  })
 })
