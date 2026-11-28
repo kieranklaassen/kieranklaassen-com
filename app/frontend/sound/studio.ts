@@ -41,29 +41,30 @@ export class Studio {
     readonly context: BaseAudioContext,
     private readonly random: () => number = Math.random,
   ) {
-    const gain = (value: number, to: AudioNode) => {
-      const node = context.createGain()
-      node.gain.value = value
-      node.connect(to)
-      return node
-    }
     const limit = context.createDynamicsCompressor()
     limit.threshold.value = -14
     limit.ratio.value = 8
     limit.attack.value = 0.004
     limit.release.value = 0.2
     limit.connect(context.destination)
-    this.out = gain(0, limit)
+    this.out = this.gain(0, limit)
     this.white = this.noise(2, false)
     this.pink = this.noise(5, true)
     this.room = context.createConvolver()
     this.room.buffer = this.impulse(3.2)
-    this.room.connect(gain(0.5, this.out))
-    this.air = gain(1, this.out)
-    this.parts = { music: gain(1, this.air), weather: gain(1, this.air), paint: gain(1, this.out) }
-    this.strokes = gain(0.9, this.parts.paint)
-    this.strokes.connect(gain(0.3, this.room))
-    this.drones = gain(1, this.parts.music)
+    this.room.connect(this.gain(0.5, this.out))
+    this.air = this.gain(1, this.out)
+    this.parts = { music: this.gain(1, this.air), weather: this.gain(1, this.air), paint: this.gain(1, this.out) }
+    this.strokes = this.gain(0.9, this.parts.paint)
+    this.strokes.connect(this.gain(0.3, this.room))
+    this.drones = this.gain(1, this.parts.music)
+  }
+
+  private gain(value: number, to: AudioNode) {
+    const node = this.context.createGain()
+    node.gain.value = value
+    node.connect(to)
+    return node
   }
 
   private noise(seconds: number, pink: boolean) {
@@ -150,6 +151,12 @@ export class Studio {
     return node
   }
 
+  private play(voice: OscillatorNode, from: number, until: number, to: AudioNode) {
+    voice.connect(to)
+    voice.start(from)
+    voice.stop(until)
+  }
+
   /** A gain that swells and goes: how loud, how long it takes to come, how long to leave. */
   private swell(at: number, peak: number, rise: number, fall: number, to: AudioNode) {
     const node = this.context.createGain()
@@ -182,9 +189,7 @@ export class Studio {
     band.frequency.linearRampToValueAtTime(bright * 1.25, at + long * 0.3)
     band.frequency.exponentialRampToValueAtTime(bright * 0.55, at + long * 1.15)
     // the bristles catch on the tooth
-    const tooth = this.context.createGain()
-    tooth.gain.value = 0.72
-    tooth.connect(band)
+    const tooth = this.gain(0.72, band)
     const bite = this.context.createOscillator()
     bite.type = 'triangle'
     bite.frequency.setValueAtTime(14 + 16 * this.random(), at)
@@ -207,9 +212,7 @@ export class Studio {
     const sine = this.context.createOscillator()
     sine.frequency.setValueAtTime(pitch, at)
     sine.frequency.exponentialRampToValueAtTime(pitch * (1.5 + 0.5 * this.random()), at + long)
-    sine.connect(level)
-    sine.start(at)
-    sine.stop(at + long + 0.05)
+    this.play(sine, at, at + long + 0.05, level)
   }
 
   /** Noise through a band so narrow that it sings: a raindrop with a long decay. */
@@ -217,16 +220,12 @@ export class Studio {
     const place = this.panned(pan, to)
     const level = this.swell(at, loud, 0.012, long, place)
     const band = this.filter('bandpass', pitch, 34, level)
-    const twice = this.context.createGain()
-    twice.gain.value = 6
-    twice.connect(band)
+    const twice = this.gain(6, band)
     this.source(this.pink, at, long + 0.1).connect(twice)
     // a little of the pitch itself, so that it has a middle
     const sine = this.context.createOscillator()
     sine.frequency.value = pitch
-    sine.connect(this.swell(at, loud * 0.32, 0.02, long * 0.7, place))
-    sine.start(at)
-    sine.stop(at + long)
+    this.play(sine, at, at + long, this.swell(at, loud * 0.32, 0.02, long * 0.7, place))
   }
 
   /** What was thrown lands: a thud, the slap of it, and the spray that comes down after. */
@@ -235,9 +234,7 @@ export class Studio {
     const thud = this.context.createOscillator()
     thud.frequency.setValueAtTime(150 - 40 * size, at)
     thud.frequency.exponentialRampToValueAtTime(52, at + 0.14)
-    thud.connect(this.swell(at, 0.2 + 0.16 * size, 0.004, 0.2, to))
-    thud.start(at)
-    thud.stop(at + 0.3)
+    this.play(thud, at, at + 0.3, this.swell(at, 0.2 + 0.16 * size, 0.004, 0.2, to))
     const slap = this.filter('lowpass', 5200, 0.7, this.swell(at, 0.26 + 0.2 * size, 0.003, 0.16 + 0.1 * size, to))
     slap.frequency.setValueAtTime(5200, at)
     slap.frequency.exponentialRampToValueAtTime(380, at + 0.22)
@@ -261,8 +258,8 @@ export class Studio {
 
   /** Sounds one thing the paint did. */
   hears({ gesture, pan, size, light, warmth, lasts, index = 0 }: Heard, at = this.context.currentTime + 0.01) {
-    const pitch = noteOf(this.center, degreeOf(light, warmth))
     const degree = degreeOf(light, warmth)
+    const pitch = noteOf(this.center, degree)
     if (gesture === 'drop') {
       this.bubble(at, pan, pitch * 1.6, 0.13, 0.05)
       this.band?.touch(degree, 0.2)
@@ -341,20 +338,20 @@ export class Studio {
     const rises = 3.2
     const holds = 4.5
     const falls = 6.5
+    const ends = at + rises + holds + falls
     chordOf(this.center - 12, distance).forEach((pitch, i) => {
+      const peak = [0.02, 0.016, 0.014, 0.012, 0.009, 0.018][i]
       for (const side of [-1, 1]) {
         const level = this.context.createGain()
         level.gain.setValueAtTime(0.00001, at)
-        level.gain.linearRampToValueAtTime([0.02, 0.016, 0.014, 0.012, 0.009, 0.018][i], at + rises + i * 0.4)
-        level.gain.setValueAtTime([0.02, 0.016, 0.014, 0.012, 0.009, 0.018][i], at + rises + holds)
-        level.gain.linearRampToValueAtTime(0.00001, at + rises + holds + falls)
+        level.gain.linearRampToValueAtTime(peak, at + rises + i * 0.4)
+        level.gain.setValueAtTime(peak, at + rises + holds)
+        level.gain.linearRampToValueAtTime(0.00001, ends)
         level.connect(this.panned(side * 0.8, this.drones))
         const sine = this.context.createOscillator()
         sine.frequency.setValueAtTime(pitch * (1 + 0.0016 * side * (this.random() + 0.3)), at)
-        sine.frequency.linearRampToValueAtTime(pitch * (1 - 0.0016 * side * (this.random() + 0.3)), at + rises + holds + falls)
-        sine.connect(level)
-        sine.start(at)
-        sine.stop(at + rises + holds + falls + 0.1)
+        sine.frequency.linearRampToValueAtTime(pitch * (1 - 0.0016 * side * (this.random() + 0.3)), ends)
+        this.play(sine, at, ends + 0.1, level)
       }
     })
   }
