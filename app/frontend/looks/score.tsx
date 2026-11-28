@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState, type SyntheticEvent } from 'react'
 import { ear } from '../sound/ear'
-import { Instrument } from './player'
+import { Instrument, type Note } from './player'
 import type { PostSummary } from '../types/page'
 
 const LANES: [string, RegExp][] = [
@@ -36,10 +36,15 @@ export function Score({ posts }: { posts: PostSummary[] }) {
     const order = ordered.indexOf(date) / (ordered.length - 1 || 1)
     return 0.02 + 0.91 * (0.25 * calendar + 0.75 * order)
   }
-  const laid = posts.map((post) => ({ post, lane: laneOf(post), left: at(post.date) }))
-  const widthOf = (lane: number, left: number) =>
-    Math.min(0.033, ...laid.filter((one) => one.lane === lane && one.left > left).map((one) => one.left - left - 0.0015))
   const years = [...new Set(ordered.map((date) => date.slice(0, 4)))]
+  const ticks = years.map((year) => at(ordered.find((date) => date.startsWith(year))!))
+  const laid = posts.map((post) => ({
+    post,
+    note: { lane: laneOf(post), year: years.indexOf(post.date.slice(0, 4)), length: post.title.length },
+    left: at(post.date),
+  }))
+  const widthOf = (lane: number, left: number) =>
+    Math.min(0.033, ...laid.filter((one) => one.note.lane === lane && one.left > left).map((one) => one.left - left - 0.0015))
 
   const staff = useRef<HTMLDivElement>(null)
   const instrument = useRef<Instrument>(undefined)
@@ -48,7 +53,6 @@ export function Score({ posts }: { posts: PostSummary[] }) {
   const [sounding, setSounding] = useState(false)
   useEffect(() => () => instrument.current?.close(), [])
 
-  const note = (post: PostSummary, lane: number) => ({ lane, year: years.indexOf(post.date.slice(0, 4)), length: post.title.length })
   const show = (mark?: Element) => {
     heard.current?.removeAttribute('data-heard')
     heard.current = mark
@@ -66,7 +70,7 @@ export function Score({ posts }: { posts: PostSummary[] }) {
     if (instrument.current !== mine || !ear.playing) return
     const marks = [...(staff.current?.querySelectorAll('.wc-note') ?? [])]
     mine.play(
-      laid.map(({ post, lane, left }, i) => ({ ...note(post, lane), at: left, heard: () => show(marks[i]) })),
+      laid.map(({ note, left }, i) => ({ ...note, at: left, heard: () => show(marks[i]) })),
       () => {
         show()
         setPlaying(false)
@@ -79,9 +83,9 @@ export function Score({ posts }: { posts: PostSummary[] }) {
   }
 
   // Once it has been played, the strokes sound under the hand too.
-  const touch = (post: PostSummary, lane: number, left: number) => (event: SyntheticEvent) => {
+  const touch = (note: Note, left: number) => (event: SyntheticEvent) => {
     if (!sounding || playing) return
-    instrument.current?.strike(note(post, lane), left)
+    instrument.current?.strike(note, left)
     event.currentTarget.dispatchEvent(new CustomEvent('wc:heard', { bubbles: true }))
   }
 
@@ -96,7 +100,7 @@ export function Score({ posts }: { posts: PostSummary[] }) {
       <div className="wc-staff" ref={staff} data-paint="staff" data-lanes={LANES.length}>
         {playing && <i className="wc-hand" style={{ animationDuration: `${instrument.current?.lasts}s` }} aria-hidden="true" />}
         <ol>
-          {laid.map(({ post, lane, left }) => (
+          {laid.map(({ post, note, left }) => (
             <li key={post.slug}>
               <a
                 href={post.external_url ?? post.path}
@@ -104,11 +108,11 @@ export function Score({ posts }: { posts: PostSummary[] }) {
                 className="wc-note"
                 data-paint="note"
                 data-key={post.slug}
-                data-note={`${lane} ${years.indexOf(post.date.slice(0, 4))} ${post.title.length} ${left.toFixed(4)}`}
-                onPointerEnter={touch(post, lane, left)}
-                onFocus={touch(post, lane, left)}
+                data-note={`${note.lane} ${note.year} ${note.length} ${left.toFixed(4)}`}
+                onPointerEnter={touch(note, left)}
+                onFocus={touch(note, left)}
                 data-side={left > 0.5 ? 'right' : 'left'}
-                style={{ left: `${left * 100}%`, top: `${((lane + 0.07) / LANES.length) * 100}%`, width: `${widthOf(lane, left) * 100}%`, height: `${86 / LANES.length}%` }}
+                style={{ left: `${left * 100}%`, top: `${((note.lane + 0.07) / LANES.length) * 100}%`, width: `${widthOf(note.lane, left) * 100}%`, height: `${86 / LANES.length}%` }}
               >
                 <span>{post.title}</span>
               </a>
@@ -123,7 +127,7 @@ export function Score({ posts }: { posts: PostSummary[] }) {
       </div>
       <ul className="wc-years" aria-hidden="true">
         {years.map((year, i) => (
-          <li key={year} data-paint="tick" data-crowded={i > 0 && i < years.length - 1 && at(ordered.find((date) => date.startsWith(years[i + 1]))!) - at(ordered.find((date) => date.startsWith(year))!) < 0.1 || undefined} style={{ left: `${(at(ordered.find((date) => date.startsWith(year))!) - 0.006) * 100}%` }}>
+          <li key={year} data-paint="tick" data-crowded={i > 0 && i < years.length - 1 && ticks[i + 1] - ticks[i] < 0.1 || undefined} style={{ left: `${(ticks[i] - 0.006) * 100}%` }}>
             {year}
           </li>
         ))}
