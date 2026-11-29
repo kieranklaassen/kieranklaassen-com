@@ -24,6 +24,12 @@ describe('ink', () => {
     expect(pressed(PENS.brush, { pointerType: 'mouse', pressure: 0.5 }, 3, 1)).toBeLessThan(pressed(PENS.brush, { pointerType: 'mouse', pressure: 0.5 }, 0.1, 1))
   })
 
+  it('draws a brush that goes out and comes back the way it went', () => {
+    const { d } = inkOf(PENS.brush, [[10, 10, 1], [60, 10, 1], [10, 10, 1]])
+    expect(d).not.toMatch(/NaN|Infinity/)
+    expect(tall(d)).toBeCloseTo(PENS.brush.width)
+  })
+
   it('keeps an even line even', () => {
     expect(pressed(PENS.liner, { pointerType: 'pen', pressure: 1 }, 0, 1)).toBe(1)
     expect(inkOf(PENS.liner, [[0, 0, 1], [20, 0, 1]]).width).toBe(PENS.liner.width)
