@@ -1,10 +1,10 @@
 import type { Compose, Composition, PaintBox } from './compose_shared'
 import { ear, type Gesture } from '../sound/ear'
 import { clamp, seeded } from './pigments'
-import { Kind, Painter, reachOf, type Rect, type RGB, type Wash } from './painter'
+import { Kind, Painter, type RGB, type Wash } from './painter'
 import { splash } from './splash'
+import { Tiles } from './tiles'
 
-const TILE_HEIGHT = 512
 // Watercolor is soft: past this many device pixels a page pixel, more only costs.
 const MOST_PIXELS = 1.75
 const LAYS_OVER = 1500
@@ -18,14 +18,6 @@ const BOARD_PIXELS = 6_000_000
 const DRAWN_ON = '.wc-ink, .wc-pens'
 
 const GESTURE: Record<Kind, Gesture> = { [Kind.Square]: 'square', [Kind.Pencil]: 'square', [Kind.Letter]: 'letter', [Kind.Puddle]: 'puddle', [Kind.Bank]: 'bank', [Kind.Run]: 'run' }
-
-interface Tile {
-  canvas: HTMLCanvasElement
-  context: CanvasRenderingContext2D
-  rect: Rect
-  painted: boolean
-  dirty?: Rect
-}
 
 type Drop = NonNullable<Wash['drop']>
 
@@ -77,7 +69,7 @@ export function laySheet(sheet: HTMLElement, compose: Compose | Promise<Compose>
 
   const reduced = window.matchMedia('(prefers-reduced-motion: reduce)').matches
   let composition: Composition = { washes: [], paper: [1, 1, 1] }
-  let tiles: Tile[] = []
+  const tiles = new Tiles(sheet)
   let waiting = new Set<Wash>()
   let moving: Moving[] = []
   let frameAsked = 0
@@ -94,26 +86,6 @@ export function laySheet(sheet: HTMLElement, compose: Compose | Promise<Compose>
 
   const ask = () => {
     if (!frameAsked && !gone) frameAsked = requestAnimationFrame(frame)
-  }
-
-  const spoil = (wash: Wash) => {
-    const reach = reachOf(wash)
-    const x = wash.x - reach
-    const y = wash.y - reach
-    const right = wash.x + wash.w + reach
-    const bottom = wash.y + wash.h + reach
-    for (const tile of tiles) {
-      if (bottom < tile.rect.y || y > tile.rect.y + tile.rect.h) continue
-      const was = tile.dirty
-      tile.dirty = was
-        ? {
-            x: Math.min(was.x, x),
-            y: Math.min(was.y, y),
-            w: Math.max(was.x + was.w, right) - Math.min(was.x, x),
-            h: Math.max(was.y + was.h, bottom) - Math.min(was.y, y),
-          }
-        : { x, y, w: right - x, h: bottom - y }
-    }
   }
 
   const showing = () => {
@@ -165,7 +137,7 @@ export function laySheet(sheet: HTMLElement, compose: Compose | Promise<Compose>
           const [x, y, radius, strength] = one.drop
           one.wash.drop = [x, y, 5 + (radius - 5) * ease(t), strength * clamp(t * 5)]
         }
-        spoil(one.wash)
+        tiles.spoil(one.wash)
       }
       if (t < 1) still.push(one)
     }
@@ -174,36 +146,14 @@ export function laySheet(sheet: HTMLElement, compose: Compose | Promise<Compose>
 
   const frame = (now: number) => {
     frameAsked = 0
-    if (gone || !tiles.length) return
+    if (gone || tiles.empty) return
     startSeen(now)
     move(now)
-    const { top, bottom } = showing()
-    const margin = window.innerHeight * 0.75
-    let owed = false
-    const board = window.innerHeight > BOARD
-    for (const tile of tiles) {
-      const near = tile.rect.y < bottom + margin && tile.rect.y + tile.rect.h > top - margin
-      if (!near) {
-        if (tile.painted && (tile.rect.y > bottom + margin * 3 || tile.rect.y + tile.rect.h < top - margin * 3)) {
-          tile.canvas.width = tile.canvas.height = 0
-          tile.painted = false
-        }
-        continue
-      }
-      const inView = tile.rect.y < bottom && tile.rect.y + tile.rect.h > top
-      if (!tile.painted) {
-        if (owed && (!inView || board)) continue // one tile out of sight a frame, or of a whole board
-        tile.canvas.width = Math.round(tile.rect.w * ratio)
-        tile.canvas.height = Math.round(tile.rect.h * ratio)
-        painter.paint(tile.context, tile.rect, tile.rect, composition.washes, ratio)
-        tile.painted = true
-        tile.dirty = undefined
-        if (!inView || board) owed = true
-      } else if (tile.dirty) {
-        painter.paint(tile.context, tile.rect, tile.dirty, composition.washes, ratio)
-        tile.dirty = undefined
-      }
-    }
+    const owed = tiles.paint(painter, composition.washes, ratio, {
+      ...showing(),
+      margin: window.innerHeight * 0.75,
+      board: window.innerHeight > BOARD,
+    })
     if (moving.length || owed) ask()
   }
 
@@ -249,18 +199,7 @@ export function laySheet(sheet: HTMLElement, compose: Compose | Promise<Compose>
         waiting.add(wash)
       }
     }
-    for (const tile of tiles) tile.canvas.remove()
-    tiles = []
-    for (let y = 0; y < height; y += TILE_HEIGHT) {
-      const canvas = document.createElement('canvas')
-      const context = canvas.getContext('2d')
-      if (!context) return
-      const rect = { x: 0, y, w: width, h: Math.min(TILE_HEIGHT, height - y) }
-      canvas.style.cssText = `position:absolute;left:0;top:${y}px;width:${rect.w}px;height:${rect.h}px`
-      canvas.width = canvas.height = 0
-      sheet.append(canvas)
-      tiles.push({ canvas, context, rect, painted: false })
-    }
+    if (!tiles.lay(width, height)) return
     shell.dataset.painted = ''
     under = undefined
     shell.dispatchEvent(new CustomEvent('wc:laid'))
@@ -309,7 +248,7 @@ export function laySheet(sheet: HTMLElement, compose: Compose | Promise<Compose>
   // Paint thrown at bare paper, where nothing is to be pressed and nobody is selecting what is written.
   const thrown = (event: MouseEvent) => {
     const target = event.target as Element | null
-    if (!tiles.length || event.button || target?.closest(`a, button, input, pre, iframe, [data-of], ${DRAWN_ON}`)) return
+    if (tiles.empty || event.button || target?.closest(`a, button, input, pre, iframe, [data-of], ${DRAWN_ON}`)) return
     if (!window.getSelection()?.isCollapsed) return
     const { x, y, wash } = at(event)
     if (wash) return
@@ -323,7 +262,7 @@ export function laySheet(sheet: HTMLElement, compose: Compose | Promise<Compose>
       const gone = new Set(old)
       composition.washes = composition.washes.filter((one) => !gone.has(one))
       moving = moving.filter((one) => !gone.has(one.wash))
-      old.forEach(spoil)
+      for (const one of old) tiles.spoil(one)
     }
     ask()
   }
@@ -366,7 +305,7 @@ export function laySheet(sheet: HTMLElement, compose: Compose | Promise<Compose>
       wash.grow = 0
       wash.drop = undefined
       waiting.add(wash)
-      spoil(wash)
+      tiles.spoil(wash)
     }
     ask()
   }
@@ -464,7 +403,7 @@ export function laySheet(sheet: HTMLElement, compose: Compose | Promise<Compose>
     observer.disconnect()
     listening.abort()
     if (ear.view === view) ear.view = undefined
-    for (const tile of tiles) tile.canvas.remove()
+    tiles.remove()
     delete shell.dataset.painted
   }
   return leave
