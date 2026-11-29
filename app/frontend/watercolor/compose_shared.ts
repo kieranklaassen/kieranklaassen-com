@@ -132,13 +132,11 @@ interface Shore {
   tone?: Tone
 }
 
-/** Pale at the water, darker inland. */
 function bankLight(inland: number, half: number, { width, random }: Shore) {
   const depth = width < NARROW ? 170 : Math.max(150, width / 2 - half)
   return clamp(0.98 - 0.92 * smooth(-40, depth, inland) + (random() - 0.5) * 0.36)
 }
 
-/** Changes slowly over the page, and from bank to bank. */
 function bankWarmth(cx: number, cy: number, turn: number, random: Random) {
   return 0.5 + 0.36 * Math.sin((cx / 900) * 2.1 - (cy / 900) * 2.2 + turn) + (random() - 0.5) * 0.8
 }
