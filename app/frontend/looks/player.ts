@@ -50,6 +50,45 @@ export function pitchOf(center: number, degrees: number) {
 
 const SHARES = [1, 0.62, 0.42, 0.36, 0.26, 0.24]
 
+const strumOf = (i: number) => i * STRUM * (0.7 + 0.6 * Math.random())
+
+const frequencyOf = (pitch: number) => 440 * 2 ** ((pitch - 69) / 12)
+
+function panOf(at: number, i: number) {
+  const center = at * 1.2 - 0.6
+  const side = i === 0 ? 0 : i % 2 ? 0.22 : -0.22
+  return Math.max(-1, Math.min(1, center + side))
+}
+
+function fadingLevel(context: AudioContext, i: number, when: number, tail: number) {
+  const level = context.createGain()
+  level.gain.setValueAtTime(0, when)
+  level.gain.linearRampToValueAtTime(0.16 * SHARES[i], when + (i === 0 ? 0.012 : 0.05))
+  level.gain.exponentialRampToValueAtTime(0.0004, when + tail)
+  return level
+}
+
+function closingFilter(context: AudioContext, frequency: number, when: number, tail: number) {
+  const soft = context.createBiquadFilter()
+  soft.type = 'lowpass'
+  soft.frequency.setValueAtTime(frequency * 5, when)
+  soft.frequency.exponentialRampToValueAtTime(frequency * 1.4, when + tail * 0.7)
+  return soft
+}
+
+function startOscillators(context: AudioContext, frequency: number, when: number, tail: number, into: AudioNode) {
+  for (const [type, times, share] of [['triangle', 1, 1], ['sine', 2.003, 0.25]] as const) {
+    const voice = context.createOscillator()
+    const own = context.createGain()
+    voice.type = type
+    voice.frequency.value = frequency * times
+    own.gain.value = share
+    voice.connect(own).connect(into)
+    voice.start(when)
+    voice.stop(when + tail + 0.05)
+  }
+}
+
 export class Instrument {
   private context = theContext()
   private keys: Keys | undefined
@@ -102,32 +141,22 @@ export class Instrument {
     const center = CENTERS[year % CENTERS.length]
     const rings = 1.5 + Math.min(80, length) / 20
     voicesOf(distanceOf(lane)).forEach((degrees, i) => {
-      const when = context.currentTime + ahead + i * STRUM * (0.7 + 0.6 * Math.random())
-      const pitch = 440 * 2 ** ((pitchOf(center, degrees) - 69) / 12)
-      if (this.keys) return this.keys.strike(pitch, 0.3 * SHARES[i], when - context.currentTime, rings)
-      const tail = rings * (i === 0 ? 1 : 0.85)
-      const level = context.createGain()
-      level.gain.setValueAtTime(0, when)
-      level.gain.linearRampToValueAtTime(0.16 * SHARES[i], when + (i === 0 ? 0.012 : 0.05))
-      level.gain.exponentialRampToValueAtTime(0.0004, when + tail)
-      const soft = context.createBiquadFilter()
-      soft.type = 'lowpass'
-      soft.frequency.setValueAtTime(pitch * 5, when)
-      soft.frequency.exponentialRampToValueAtTime(pitch * 1.4, when + tail * 0.7)
-      const place = context.createStereoPanner()
-      place.pan.value = Math.max(-1, Math.min(1, at * 1.2 - 0.6 + (i % 2 ? 0.22 : -0.22) * Math.min(i, 1)))
-      for (const [type, times, share] of [['triangle', 1, 1], ['sine', 2.003, 0.25]] as const) {
-        const voice = context.createOscillator()
-        const own = context.createGain()
-        voice.type = type
-        voice.frequency.value = pitch * times
-        own.gain.value = share
-        voice.connect(own).connect(soft)
-        voice.start(when)
-        voice.stop(when + tail + 0.05)
-      }
-      soft.connect(level).connect(place).connect(this.level)
+      const when = context.currentTime + ahead + strumOf(i)
+      const frequency = frequencyOf(pitchOf(center, degrees))
+      if (this.keys) this.keys.strike(frequency, 0.3 * SHARES[i], when - context.currentTime, rings)
+      else this.strikeWithoutKeys(frequency, i, when, rings, at)
     })
+  }
+
+  private strikeWithoutKeys(frequency: number, i: number, when: number, rings: number, at: number) {
+    const { context } = this
+    const tail = rings * (i === 0 ? 1 : 0.85)
+    const level = fadingLevel(context, i, when, tail)
+    const soft = closingFilter(context, frequency, when, tail)
+    const place = context.createStereoPanner()
+    place.pan.value = panOf(at, i)
+    startOscillators(context, frequency, when, tail, soft)
+    soft.connect(level).connect(place).connect(this.level)
   }
 
   /** Plays from left to right. */
