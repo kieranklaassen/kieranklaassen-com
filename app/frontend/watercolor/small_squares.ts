@@ -18,6 +18,7 @@ const TINTS: [RGB, RGB][] = [
 
 const PHONE = 700
 const GAP = 2.6
+const SLIVER = 26
 
 function cardWash(card: PaintBox, tint: [RGB, RGB], random: Random): Wash {
   const own = seeded(hashOf(card.key))
@@ -37,14 +38,12 @@ function cardWash(card: PaintBox, tint: [RGB, RGB], random: Random): Wash {
   }
 }
 
-/** The last cell of a row takes all the room there is, so no sliver is left at the edge. */
 function cellWidth(room: number, unit: number, random: Random) {
   let w = unit * (0.34 + 0.75 * random())
   if (random() < 0.16) w *= 1.7
-  return room - w < 26 ? room : w
+  return room - w < SLIVER ? room : w
 }
 
-/** Some are cut in two, one over the other or side by side; most stay whole. */
 function cutInTwo(whole: Rect, random: Random): Rect[] {
   const cut = random()
   if (cut > 0.84) return [{ ...whole, h: whole.h * 0.44 - 3 }, { ...whole, y: whole.y + whole.h * 0.44 + 3, h: whole.h * 0.56 - 3 }]
