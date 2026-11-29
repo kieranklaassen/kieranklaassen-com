@@ -33,7 +33,6 @@ function halved(whole: Rect, random: Random): Rect[] {
   return [{ ...whole, h }, { ...whole, y: whole.y + whole.h / 2 + 3, h }]
 }
 
-/** Light a little right of the middle of the staff, darker away from it. A second `half` is warmer than a first. */
 function squareWash(cell: Rect, half: number, cy: number, staff: Rect, turn: number, random: Random): Wash {
   const cx = (cell.x + cell.w / 2 - staff.x) / staff.w
   const away = Math.hypot((cx - 0.56) * 1.9, (cy - 0.46) * 1.5)
