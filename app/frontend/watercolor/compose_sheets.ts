@@ -65,7 +65,7 @@ function sentencesOf(band: PaintBox): Sentence[] {
 
 const lettersIn = (all: Sentence[]) => all.reduce((sum, one) => sum + one.length, 0)
 
-/** As many sentences to a row as make it full: never more rows than `most`, and fewer where sentences are few. */
+/** As many sentences to a row as make it full. */
 function inRows(all: Sentence[], most: number): Sentence[][] {
   const perRow = lettersIn(all) / most
   const rows: Sentence[][] = [[]]
@@ -85,7 +85,7 @@ function lightAndWarmth({ kind, block }: Sentence, tone: Tone, own: Random): [nu
   return [clamp(0.5 + 0.42 * pale + (own() - 0.5) * 0.24), tone.warmth + 0.55 * Math.sin(block * 2.4) + 0.2 * (own() - 0.5)]
 }
 
-/** The squares of one row, drawn out to the edge of its place. The place of a sentence too thin to paint stays bare. */
+/** The squares of one row, drawn out to its edge. */
 function rowWashes(row: Sentence[], place: Rect, delay: number, tone: Tone, own: Random, random: Random): Wash[] {
   const letters = lettersIn(row)
   const room = place.w - GAP * (row.length - 1)
