@@ -1,10 +1,18 @@
 import { localPictureOf } from '../art/pictures_local'
+import type { Picture } from '../art/pictures_shared'
 import { paintedTitle, parts, vignette, type Parts } from './article_shared'
 import { banks, courseOf, courseRound, grown, meets, noteInk, of, PAPER, pencil, still, tide, toneOf, wander, winding, writtenIn, type Compose, type Page } from './compose_shared'
 import { lettersOf } from './letters'
+import type { Cutter } from './mask'
 import { Kind, type Rect, type Wash } from './painter'
 import { DETAIL, fitted, groundOf, laid, plateFor, WHOLE } from './picture_core'
 import { clamp, four, pigment, smooth, type Random } from './pigments'
+
+const square = (x: number, y: number, side: number): Rect => ({ x, y, w: side, h: side })
+
+/** The detail of a picture whose turn it is, across the width of `at`. */
+const detail = (at: Rect, picture: Picture, index: number, cutter: Cutter, random: Random, delay: number): Wash[] =>
+  laid(picture.details[index % picture.details.length], DETAIL, at.x, at.y, at.w / DETAIL.across, cutter, random, delay)
 
 const framed = (rect: Rect, by: number, random: Random): Wash[] => {
   const past = 16
@@ -54,12 +62,25 @@ export const book: Compose = (page) => {
   washes.push(...initial(all, page))
   headings.forEach((heading, i) => {
     const side = all.narrow ? 92 : 116
-    washes.push(...vignette({ x: heading.x + heading.w / 2 - side / 2, y: heading.y + (all.narrow ? 10 : 22), w: side, h: side }, key, i, cutter, random))
+    washes.push(...vignette(square(heading.x + heading.w / 2 - side / 2, heading.y + (all.narrow ? 10 : 22), side), key, i, cutter, random))
   })
   const tail = of(boxes, 'tail')[0]
   if (tail) washes.push(...vignette(tail, key, headings.length, cutter, random))
   for (const rule of of(boxes, 'rule')) washes.push(pencil({ x: rule.x, y: rule.y, w: rule.w, h: 3 }, random))
   return { washes, paper: PAPER, mask: cutter.sheet() }
+}
+
+/** A margin, what hangs in it from `top` down, and how far apart. */
+interface Margin {
+  left: number
+  right: number
+  top: number
+  /** The least and the most a piece is across. */
+  least: number
+  most: number
+  gap: number
+  /** The detail it begins with. */
+  first: number
 }
 
 // Around: the title from edge to edge, and pieces of the painting in both margins all the way down.
@@ -74,30 +95,32 @@ export const around: Compose = (page) => {
   if (title) washes.push(...flown(grown(title, 60), narrow ? 8 : 22, key, taken, random))
   if (prose && !narrow) {
     const foot = prose.y + prose.h
-    const down = (x0: number, x1: number, top: number, least: number, most: number, gap: number, turn: number) => {
-      const room = x1 - x0
+    const down = ({ left, right, top, least, most, gap, first }: Margin) => {
+      const room = right - left
       if (room < 70) return
-      let i = turn
+      let i = first
       for (let y = top; y < foot - least; i++) {
         const side = Math.min(room, least + (most - least) * random())
-        const x = x0 + (room - side) * random()
+        const x = left + (room - side) * random()
         if (y + side > foot + 60) break
-        washes.push(...(i % 3 === 2 ? laid(drawing.details[i % drawing.details.length], DETAIL, x, y, side / DETAIL.across, cutter, random, 200) : vignette({ x, y, w: side, h: side }, key, i, cutter, random)))
-        washes.push(...flown({ x: x - 50, y: y - 50, w: side + 100, h: side + 100 }, 6, key, taken, random))
+        const at = square(x, y, side)
+        washes.push(...(i % 3 === 2 ? detail(at, drawing, i, cutter, random, 200) : vignette(at, key, i, cutter, random)))
+        washes.push(...flown(grown(at, 50), 6, key, taken, random))
         // small ones that came along with it
         for (let n = 0; n < (room > 260 ? 3 : 1); n++) {
           const s = 30 + Math.min(54, room * 0.16) * random()
-          washes.push(...laid(drawing.details[(i + 1 + n) % drawing.details.length], DETAIL, x0 + (room - s) * random(), y + side + 16 + (gap - s - 20) * random(), s / DETAIL.across, cutter, random, 400))
+          const small = square(left + (room - s) * random(), y + side + 16 + (gap - s - 20) * random(), s)
+          washes.push(...detail(small, drawing, i + 1 + n, cutter, random, 400))
         }
         y += side + gap * (0.8 + 0.4 * random())
       }
     }
-    down(prose.x + prose.w + 64, page.width - 30, (picture ? picture.y + picture.h : prose.y) + 120, 200, 360, 230, 0)
-    down(28, prose.x - 44, prose.y + 260, 110, 170, 420, 1)
+    down({ left: prose.x + prose.w + 64, right: page.width - 30, top: (picture ? picture.y + picture.h : prose.y) + 120, least: 200, most: 360, gap: 230, first: 0 })
+    down({ left: 28, right: prose.x - 44, top: prose.y + 260, least: 110, most: 170, gap: 420, first: 1 })
   }
   if (narrow)
     headings.forEach((heading, i) => {
-      washes.push(...vignette({ x: heading.x + heading.w - 118, y: heading.y + 12, w: 118, h: 118 }, key, i, cutter, random))
+      washes.push(...vignette(square(heading.x + heading.w - 118, heading.y + 12, 118), key, i, cutter, random))
     })
   return { washes, paper: PAPER, mask: cutter.sheet() }
 }
@@ -131,7 +154,7 @@ export const river: Compose = (page) => {
   if (title) washes.push(...paintedTitle(title, page, cutter, random, 500))
   headings.forEach((heading, i) => {
     const side = all.narrow ? 100 : 124
-    washes.push(...laid(drawing.details[i % drawing.details.length], DETAIL, heading.x + heading.w / 2 - side / 2, heading.y + (all.narrow ? 14 : 20), side / DETAIL.across, cutter, random, 200))
+    washes.push(...detail(square(heading.x + heading.w / 2 - side / 2, heading.y + (all.narrow ? 14 : 20), side), drawing, i, cutter, random, 200))
   })
   return { washes, paper: PAPER, course, mask: cutter.sheet() }
 }
