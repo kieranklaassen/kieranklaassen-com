@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import { afterEach, describe, expect, it, vi } from 'vitest'
 import { around, book, paintedTitle, river, wide } from './article'
-import { PAPER, type Composition, type Page, type PaintBox } from './compose'
+import { PAPER, courseAt, type Composition, type Page, type PaintBox } from './compose'
 import { Cutter } from './mask'
 import { Kind, type RGB, type Rect, type Wash } from './painter'
 import { WHOLE } from './picture_core'
@@ -582,5 +582,134 @@ describe('article compositions', () => {
     const { washes } = compose(makeArticlePage({ width: 902, height: 2000 }))
     expect(washes.length).toBeGreaterThan(0)
     expect(washes.filter((w) => w.kind === Kind.Letter && w.y > 540)).toEqual([])
+  })
+
+  const without = (name: string, page: Page): Page => {
+    const boxes = page.boxes().filter((box) => box.name !== name)
+    return { ...page, boxes: () => boxes }
+  }
+  const layouts = [
+    { layout: 'book', compose: book },
+    { layout: 'around', compose: around },
+    { layout: 'river', compose: river },
+  ]
+
+  it.each(layouts)('$layout leaves the place of the plate bare where a piece has no picture', ({ compose }) => {
+    vi.useFakeTimers({ now: 0 })
+    stubCanvasAndRanges()
+    const opts = { width: 1400, height: 2000 }
+    const inPlate = ({ washes }: Composition) => washes.filter((w) => w.kind !== Kind.Bank && w.kind !== Kind.Puddle && w.y >= 225 && w.y < 500)
+    expect(inPlate(compose(makeArticlePage(opts))).length).toBeGreaterThan(0)
+    const bare = compose(without('picture', makeArticlePage(opts)))
+    expect(inPlate(bare)).toEqual([])
+    expect(bare.washes.some((w) => w.kind === Kind.Letter && w.y < 225)).toBe(true)
+  })
+
+  it.each(layouts)('$layout leaves the top of the page bare where there is no title, and still paints the plate', ({ compose }) => {
+    vi.useFakeTimers({ now: 0 })
+    stubCanvasAndRanges()
+    const opts = { width: 1400, height: 2000 }
+    const overPlate = ({ washes }: Composition) => washes.filter((w) => (w.kind === Kind.Letter || w.kind === Kind.Puddle) && w.y < 225)
+    expect(overPlate(compose(makeArticlePage(opts))).length).toBeGreaterThan(0)
+    const untitled = compose(without('title', makeArticlePage(opts)))
+    expect(overPlate(untitled)).toEqual([])
+    expect(untitled.washes.some((w) => w.kind === Kind.Letter && w.y >= 225 && w.y < 500)).toBe(true)
+  })
+
+  it.each([...layouts, { layout: 'wide', compose: wide }])('$layout hangs nothing under the plate where nothing is written', ({ compose }) => {
+    vi.useFakeTimers({ now: 0 })
+    stubCanvasAndRanges()
+    const hung = (page: Page) => compose(page).washes.filter((w) => w.kind === Kind.Letter && w.y > 540)
+    const opts = { width: 1400, height: 2000 }
+    expect(hung(makeArticlePage(opts)).length).toBeGreaterThan(0)
+    const empty = makeArticlePage(opts)
+    empty.shell.querySelector('.wc-prose')!.remove()
+    expect(hung(empty)).toEqual([])
+  })
+
+  it('book lays only squares for an initial that has no letter', () => {
+    stubCanvasAndRanges()
+    const atInitial = (text: string) => {
+      const page = makeArticlePage({ width: 1200, height: 1600, includeInitial: true })
+      page.boxes().find(({ name }) => name === 'initial')!.element.textContent = text
+      const { washes } = book(page)
+      return new Set(washes.filter((w) => w.kind !== Kind.Pencil && w.y > 500 && w.y < 640 && w.x < 360).map((w) => w.kind))
+    }
+    expect(atInitial('F')).toEqual(new Set([Kind.Square, Kind.Letter]))
+    expect(atInitial('')).toEqual(new Set([Kind.Square]))
+  })
+
+  it('around begins its right margin under the picture, or under the top of the prose without one', () => {
+    stubCanvasAndRanges()
+    const opts = { width: 1400, height: 2000 }
+    const top = (page: Page) => Math.min(...around(page).washes.filter((w) => w.kind === Kind.Square && w.x > 1074).map((w) => w.y))
+    for (const [page, under] of [
+      [makeArticlePage(opts), 500],
+      [without('picture', makeArticlePage(opts)), 560],
+    ] as const) {
+      expect(top(page)).toBeGreaterThan(under + 120)
+      expect(top(page)).toBeLessThan(under + 120 + 60)
+    }
+  })
+
+  // each drawing is measured once, so another shape for it needs a module that has measured none
+  const measuringAnew = async (shape: Rect) => {
+    stubCanvasAndRanges(shape)
+    vi.resetModules()
+    return import('./article')
+  }
+
+  it('around hangs no piece further than 60 under the foot of the prose', () => {
+    stubCanvasAndRanges()
+    // so short that the first piece already decides it
+    const foot = 1005 - 180
+    const ends = Array.from({ length: 8 }, (_, seed) => {
+      const { washes } = around({ ...makeArticlePage({ width: 1400, height: 1005 }), random: seeded(seed) })
+      return Math.max(...washes.filter((w) => w.kind === Kind.Square).map((w) => w.y + w.h))
+    })
+    expect(Math.max(...ends)).toBeGreaterThan(foot)
+    for (const end of ends) expect(end).toBeLessThanOrEqual(foot + 60)
+  })
+
+  it.each([
+    { width: 1180, small: 1 },
+    { width: 1400, small: 3 },
+  ])('around brings $small small details with each piece in the margins of a page $width wide', async ({ width, small }) => {
+    const { around } = await measuringAnew({ x: 5, y: 5, w: 30, h: 30 })
+    const { washes } = around(makeArticlePage({ width, height: 2600 }))
+    const hung = washes.filter((w) => w.kind === Kind.Letter && w.y > 560)
+    const places = (some: Wash[]) => new Set(some.map((w) => `${w.x},${w.y}`)).size
+    // the least piece is 110 across and the largest small one 84, and a drawing fills 30 of 40
+    const pieces = places(hung.filter((w) => w.w > 90))
+    expect(pieces).toBeGreaterThan(2)
+    expect(places(hung.filter((w) => w.w <= 90))).toBe(pieces * small)
+  })
+
+  it('river leaves a creek where no stream is marked', () => {
+    vi.useFakeTimers({ now: 0 })
+    stubCanvasAndRanges()
+    const foot = (includeStream: boolean) => courseAt(river(makeArticlePage({ width: 1280, height: 1600, includeStream })).course!, 1500)[1]
+    expect(foot(true)).toBeCloseTo(310 + 46)
+    expect(foot(false)).toBeCloseTo(360 + 46)
+  })
+
+  it('river closes its mouth by the title, and lower down the page where there is none', () => {
+    vi.useFakeTimers({ now: 0 })
+    stubCanvasAndRanges()
+    const opts = { width: 1280, height: 1600 }
+    const half = ({ course }: Composition, y: number) => courseAt(course!, y)[1]
+    const titled = river(makeArticlePage(opts))
+    const untitled = river(without('title', makeArticlePage(opts)))
+    expect(half(titled, 400)).toBeCloseTo(406)
+    expect(half(untitled, 600)).toBeGreaterThan(406 + 10)
+    expect(half(untitled, 732)).toBeCloseTo(406)
+  })
+
+  it('river on a phone goes round the picture, and is a trickle in its place without one', () => {
+    stubCanvasAndRanges()
+    const opts = { width: 580, height: 1500 }
+    const half = (page: Page) => courseAt(river(page).course!, 370)[1]
+    expect(half(makeArticlePage(opts))).toBeGreaterThan(290)
+    expect(half(without('picture', makeArticlePage(opts)))).toBeCloseTo(9)
   })
 })
