@@ -128,6 +128,44 @@ function lines(length: number, unit: number, random: Random) {
   return at
 }
 
+/** Takes the cell at `x`, `y` of the net, now and then with the one beside it or the one under it: a block, counted in cells. */
+function joined(x: number, y: number, columns: number, rows: number, taken: Set<string>, random: Random): Rect {
+  const w = random() < 0.16 && x + 1 < columns && !taken.has(`${x + 1},${y}`) ? 2 : 1
+  const h = w === 1 && random() < 0.12 && y + 1 < rows ? 2 : 1
+  for (let i = 0; i < w; i++) for (let j = 0; j < h; j++) taken.add(`${x + i},${y + j}`)
+  return { x, y, w, h }
+}
+
+/** Some are cut in two, side by side or one over the other; most stay whole. */
+function cutInTwo(whole: Rect, random: Random): Rect[] {
+  const cut = random()
+  const at = 0.36 + 0.3 * random()
+  if (cut < 0.14) return [{ ...whole, w: whole.w * at }, { ...whole, x: whole.x + whole.w * at, w: whole.w * (1 - at) }]
+  if (cut > 0.86) return [{ ...whole, h: whole.h * at }, { ...whole, y: whole.y + whole.h * at, h: whole.h * (1 - at) }]
+  return [whole]
+}
+
+/** A square of the ground, its color a little off from the ground's own: a second `half` goes further off than a first. */
+function squareWash(cell: Rect, u: number, v: number, [light, warmth]: Pigment, half: number, turn: number, random: Random): Wash {
+  // a patch of another color goes across the net, and here and there is one square of it
+  const patch = 0.42 * Math.sin(u * 5.1 - v * 4.3 + turn) + (random() < 0.2 ? 0.8 * (random() - 0.5) : 0)
+  const own = warmth + patch + (random() - 0.5) * 0.4 + half * 0.4 * (random() - 0.5)
+  const l = clamp(light + (random() - 0.55) * 0.2 - (random() < 0.12 ? 0.16 : 0))
+  return {
+    ...cell,
+    kind: Kind.Square,
+    ink: pigment(l, own),
+    ink2: pigment(clamp(l + 0.06), own + (random() - 0.5) * 0.7),
+    density: 0.36 + 0.42 * random(),
+    seed: four(random),
+    extra: [0, 1, 0, 0],
+    from: [random(), random()],
+    delay: 60 + 700 * Math.hypot(u - 0.5, v - 0.5) * random() + 200 * u,
+    lasts: 900,
+    grow: 0,
+  }
+}
+
 type Skip = (cell: Rect, u: number, v: number) => boolean
 
 /** A net of small pale squares under a drawing: some are one, some are cut in two, and the edge is as loose as a hand leaves it. */
@@ -140,48 +178,24 @@ export function groundOf(rect: Rect, ground: (u: number, v: number) => Pigment, 
   const rows = ys.length - 1
   const turn = random() * 6
   const drift = () => (random() - 0.5) * unit * 0.1
+  const gap = Math.max(1.1, unit * 0.034)
+  const onEdge = ({ x, y, w, h }: Rect) => y === 0 || x === 0 || y + h === rows || x + w === columns
+
+  const lay = (piece: Rect, half: number) => {
+    const cell = { x: piece.x + gap, y: piece.y + gap, w: piece.w - gap * 2, h: piece.h - gap * 2 }
+    const u = (cell.x + cell.w / 2 - rect.x) / rect.w
+    const v = (cell.y + cell.h / 2 - rect.y) / rect.h
+    if (cell.w < 3 || cell.h < 3 || skip?.(cell, u, v)) return
+    washes.push(squareWash(cell, u, v, ground(clamp(u), clamp(v)), half, turn, random))
+  }
+
   for (let row = 0; row < rows; row++)
     for (let column = 0; column < columns; column++) {
       if (taken.has(`${column},${row}`)) continue
-      const across = random() < 0.16 && column + 1 < columns && !taken.has(`${column + 1},${row}`) ? 2 : 1
-      const down = across === 1 && random() < 0.12 && row + 1 < rows ? 2 : 1
-      for (let i = 0; i < across; i++) for (let j = 0; j < down; j++) taken.add(`${column + i},${row + j}`)
-      const edge = row === 0 || column === 0 || row + down === rows || column + across === columns
-      if (edge && random() < loose) continue
-      const whole = { x: rect.x + xs[column] + drift(), y: rect.y + ys[row] + drift(), w: xs[column + across] - xs[column], h: ys[row + down] - ys[row] }
-      const cut = random()
-      const at = 0.36 + 0.3 * random()
-      const pieces: Rect[] =
-        cut < 0.14
-          ? [{ ...whole, w: whole.w * at }, { ...whole, x: whole.x + whole.w * at, w: whole.w * (1 - at) }]
-          : cut > 0.86
-            ? [{ ...whole, h: whole.h * at }, { ...whole, y: whole.y + whole.h * at, h: whole.h * (1 - at) }]
-            : [whole]
-      const gap = Math.max(1.1, unit * 0.034)
-      pieces.forEach((piece, odd) => {
-        const cell = { x: piece.x + gap, y: piece.y + gap, w: piece.w - gap * 2, h: piece.h - gap * 2 }
-        const u = (cell.x + cell.w / 2 - rect.x) / rect.w
-        const v = (cell.y + cell.h / 2 - rect.y) / rect.h
-        if (cell.w < 3 || cell.h < 3 || skip?.(cell, u, v)) return
-        const [light, warmth] = ground(clamp(u), clamp(v))
-        // a patch of another color goes across the net, and here and there is one square of it
-        const patch = 0.42 * Math.sin(u * 5.1 - v * 4.3 + turn) + (random() < 0.2 ? 0.8 * (random() - 0.5) : 0)
-        const own = warmth + patch + (random() - 0.5) * 0.4 + odd * 0.4 * (random() - 0.5)
-        const l = clamp(light + (random() - 0.55) * 0.2 - (random() < 0.12 ? 0.16 : 0))
-        washes.push({
-          ...cell,
-          kind: Kind.Square,
-          ink: pigment(l, own),
-          ink2: pigment(clamp(l + 0.06), own + (random() - 0.5) * 0.7),
-          density: 0.36 + 0.42 * random(),
-          seed: four(random),
-          extra: [0, 1, 0, 0],
-          from: [random(), random()],
-          delay: 60 + 700 * Math.hypot(u - 0.5, v - 0.5) * random() + 200 * u,
-          lasts: 900,
-          grow: 0,
-        })
-      })
+      const block = joined(column, row, columns, rows, taken, random)
+      if (onEdge(block) && random() < loose) continue
+      const whole = { x: rect.x + xs[column] + drift(), y: rect.y + ys[row] + drift(), w: xs[column + block.w] - xs[column], h: ys[row + block.h] - ys[row] }
+      cutInTwo(whole, random).forEach(lay)
     }
   return washes
 }
