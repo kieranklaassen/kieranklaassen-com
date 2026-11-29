@@ -30,6 +30,63 @@ function drawnLevelOf(opacity: number) {
   return Math.abs(opacity - level) > 0.5 - ROUNDING_MARGIN ? NaN : level
 }
 
+function makeSquares(width: number, height: number) {
+  const squares: Square[] = []
+  for (let x = 0; x < width; x += SQUARE_SIZE) {
+    for (let y = 0; y < height; y += SQUARE_SIZE) {
+      squares.push({
+        x,
+        y,
+        opacity: random(0, 255),
+        targetOpacity: random(0, 255),
+        gradientOffset: random(-30, 30),
+        drawnLevel: NaN,
+      })
+    }
+  }
+  return squares
+}
+
+function paintSquare(context: CanvasRenderingContext2D, square: Square, baseColor: string) {
+  const gradient = context.createLinearGradient(
+    square.x,
+    square.y,
+    square.x,
+    square.y + SQUARE_SIZE,
+  )
+  const start = square.opacity / 255
+  const end = Math.max(0, square.opacity - 40 + square.gradientOffset) / 255
+  gradient.addColorStop(0, `rgba(${baseColor},${start})`)
+  gradient.addColorStop(1, `rgba(${baseColor},${end})`)
+  context.fillStyle = gradient
+  context.fillRect(square.x, square.y, SQUARE_SIZE, SQUARE_SIZE)
+}
+
+// Returns whether the square is still moving.
+function easeSquare(square: Square) {
+  const previousOpacity = square.opacity
+  square.opacity += (square.targetOpacity - square.opacity) * 0.05
+  return square.opacity !== previousOpacity && square.opacity > SETTLED_OPACITY
+}
+
+// Returns whether the square looks different from when it was last drawn.
+function updateDrawnLevel(square: Square) {
+  const level = drawnLevelOf(square.opacity)
+  const changed = level !== square.drawnLevel
+  square.drawnLevel = level
+  return changed
+}
+
+function findSquareAt(squares: Square[], x: number, y: number) {
+  return squares.find(
+    (square) =>
+      x >= square.x &&
+      x < square.x + SQUARE_SIZE &&
+      y >= square.y &&
+      y < square.y + SQUARE_SIZE,
+  )
+}
+
 export function SquareBackground() {
   const canvasRef = useRef<HTMLCanvasElement>(null)
 
@@ -43,7 +100,7 @@ export function SquareBackground() {
     if (!shell) return
 
     const reducedMotion = window.matchMedia('(prefers-reduced-motion: reduce)').matches
-    const baseColor = [random(0, 255), random(0, 255), random(0, 255)]
+    const baseColor = [random(0, 255), random(0, 255), random(0, 255)].join(',')
     let squares: Square[] = []
     let animationFrame = 0
     let cleared = false
@@ -58,20 +115,8 @@ export function SquareBackground() {
       canvas.style.height = `${height}px`
       context.setTransform(1, 0, 0, 1, 0, 0)
 
-      squares = []
+      squares = makeSquares(width, height)
       hoveredSquare = undefined
-      for (let x = 0; x < width; x += SQUARE_SIZE) {
-        for (let y = 0; y < height; y += SQUARE_SIZE) {
-          squares.push({
-            x,
-            y,
-            opacity: random(0, 255),
-            targetOpacity: random(0, 255),
-            gradientOffset: random(-30, 30),
-            drawnLevel: NaN,
-          })
-        }
-      }
     }
 
     const requestDraw = () => {
@@ -80,36 +125,18 @@ export function SquareBackground() {
 
     const paint = () => {
       context.clearRect(0, 0, canvas.clientWidth, canvas.clientHeight)
-      for (const square of squares) {
-        const gradient = context.createLinearGradient(
-          square.x,
-          square.y,
-          square.x,
-          square.y + SQUARE_SIZE,
-        )
-        const start = square.opacity / 255
-        const end = Math.max(0, square.opacity - 40 + square.gradientOffset) / 255
-        gradient.addColorStop(0, `rgba(${baseColor.join(',')},${start})`)
-        gradient.addColorStop(1, `rgba(${baseColor.join(',')},${end})`)
-        context.fillStyle = gradient
-        context.fillRect(square.x, square.y, SQUARE_SIZE, SQUARE_SIZE)
-      }
+      for (const square of squares) paintSquare(context, square, baseColor)
     }
 
     const draw = () => {
       animationFrame = 0
-      let changed = false
+      let moving = false
       let repaint = cleared
       cleared = false
 
       for (const square of squares) {
-        const previousOpacity = square.opacity
-        square.opacity += (square.targetOpacity - square.opacity) * 0.05
-        if (square.opacity !== previousOpacity && square.opacity > SETTLED_OPACITY) changed = true
-
-        const level = drawnLevelOf(square.opacity)
-        if (level !== square.drawnLevel) repaint = true
-        square.drawnLevel = level
+        if (easeSquare(square)) moving = true
+        if (updateDrawnLevel(square)) repaint = true
       }
 
       // Painting re-runs the full-page noise filter, so skip frames that would paint
@@ -118,20 +145,12 @@ export function SquareBackground() {
 
       // Once easing no longer moves any square, every further frame would be
       // identical, so stop until a hover or resize changes one.
-      if (!reducedMotion && changed) requestDraw()
+      if (!reducedMotion && moving) requestDraw()
     }
 
     const move = (event: PointerEvent) => {
       const rect = canvas.getBoundingClientRect()
-      const x = event.clientX - rect.left
-      const y = event.clientY - rect.top
-      const square = squares.find(
-        (candidate) =>
-          x >= candidate.x &&
-          x < candidate.x + SQUARE_SIZE &&
-          y >= candidate.y &&
-          y < candidate.y + SQUARE_SIZE,
-      )
+      const square = findSquareAt(squares, event.clientX - rect.left, event.clientY - rect.top)
       if (square && square !== hoveredSquare) {
         square.targetOpacity = random(0, 255)
         requestDraw()
