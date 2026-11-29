@@ -1,4 +1,4 @@
-import { of, PAPER, type Compose } from './compose_shared'
+import { grown, of, PAPER, type Compose } from './compose_shared'
 import { sheetWashes } from './compose_sheets'
 import { Kind, type Rect, type Wash } from './painter'
 import { clamp, four, pigment, type Random } from './pigments'
@@ -12,7 +12,7 @@ export const mosaic: Compose = ({ width, boxes: measure, shell, random }) => {
   const letters = name && linesOf(name.element, shell, small ? 7 : 9)
   if (!name || !letters) return { washes, paper: PAPER }
   if (small && name.element.closest('[data-small]')) return { washes, paper: PAPER } // too small for squares
-  const { row, stretches } = letters
+  const { row, ends } = letters
   const turn = random() * 6
   const top = 10
   const bottom = name.y + name.h + row * (small ? 2.4 : 2.1)
@@ -33,7 +33,7 @@ export const mosaic: Compose = ({ width, boxes: measure, shell, random }) => {
     const y = at + (random() - 0.5) * 1.5
     if (y < top - row * 0.4) continue
     // the stretches of this row that are in a letter, and those between
-    const stops = [edge, ...stretches(y, y + row).filter((x) => x > edge && x < width - edge), width - edge]
+    const stops = [edge, ...ends(y, y + row).filter((x) => x > edge && x < width - edge), width - edge]
     for (let i = 0; i + 1 < stops.length; i++) lay(stops[i], stops[i + 1], y, i % 2 === 1)
   }
   return { washes, paper: PAPER }
@@ -45,19 +45,17 @@ function rowsWide(inside: boolean, small: boolean, random: Random) {
   return small ? 1.4 + 3 * random() : 0.55 + 1.9 * random()
 }
 
-/** A square of paint in a cell, `cx` across the page and `cy` down the net. */
-function square({ x, y, w, h }: Rect, cx: number, cy: number, turn: number, inside: boolean, small: boolean, random: Random): Wash {
+function square(cell: Rect, cx: number, cy: number, turn: number, inside: boolean, small: boolean, random: Random): Wash {
   const warmth = 0.5 + 0.46 * Math.sin(cx * 5.2 - cy * 2.6 + turn) + (random() - 0.5) * 0.7
   const light = inside ? clamp(0.02 + 0.36 * random() * random() + 0.1 * Math.sin(cx * 9 + turn)) : clamp(0.97 - 0.34 * random() ** 2.4 - 0.1 * Math.abs(cx - 0.5))
-  const gap = small ? 0.9 : 1.6
   return {
-    x: x + gap, y: y + gap, w: w - gap * 2, h: h - gap * 2,
+    ...grown(cell, small ? -0.9 : -1.6),
     kind: Kind.Square,
     ink: pigment(light, warmth),
     ink2: pigment(clamp(light + 0.08), warmth + 0.5 * (random() - 0.5)),
     density: inside ? 1.0 + 0.35 * random() : 0.42 + 0.4 * random(),
     seed: four(random),
-    extra: [0, w > 30 ? 1 : 0, 0, 0],
+    extra: [0, cell.w > 30 ? 1 : 0, 0, 0],
     from: [0.5, 0.5],
     delay: inside ? 900 + 900 * random() : 700 * random() + 300 * cx,
     lasts: 900,
@@ -90,8 +88,8 @@ function linesOf(element: HTMLElement, shell: HTMLElement, rows: number) {
   const { data } = context.getImageData(0, 0, canvas.width, canvas.height)
   // whole rows to a capital, so that a letter's bars fall on them
   const row = capital / rows
-  const stretches = (y0: number, y1: number) => painted(data, canvas, Math.round(y0 - start), Math.round(y1 - start)).map((x) => x + left)
-  return { row, top, stretches }
+  const ends = (y0: number, y1: number) => painted(data, canvas, Math.round(y0 - start), Math.round(y1 - start)).map((x) => x + left)
+  return { row, top, ends }
 }
 
 function eachLetter(element: HTMLElement, visit: (letter: string, at: DOMRect) => void) {
@@ -110,6 +108,7 @@ function eachLetter(element: HTMLElement, visit: (letter: string, at: DOMRect) =
 
 /** Where the stretches painted between two heights begin and end. */
 function painted(data: Uint8ClampedArray, { width, height }: HTMLCanvasElement, y0: number, y1: number): number[] {
+  if (y1 <= 0 || y0 >= height) return []
   const foot = Math.min(height, y1)
   const on = (x: number) => {
     let sum = 0
