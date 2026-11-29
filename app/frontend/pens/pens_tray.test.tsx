@@ -2,7 +2,7 @@
 import { act } from 'react'
 import { createRoot, type Root } from 'react-dom/client'
 import { renderToStaticMarkup } from 'react-dom/server'
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { afterEach, beforeEach, describe, expect, it, onTestFinished, vi } from 'vitest'
 import { keepChange, keptInk } from './kept'
 import { Pens } from './pens_tray'
 
@@ -112,6 +112,95 @@ describe('Pens', () => {
     draw([300, 300], [400, 400])
     expect(keptInk('/a')).toHaveLength(2)
     press('Undo')
+    expect(keptInk('/a')).toHaveLength(1)
+  })
+
+  it('draws a pencil in grained graphite, and a brush in plain ink', () => {
+    press('Pens')
+    press('Pencil')
+    draw([10, 10], [200, 100])
+    const [pencil] = inked()
+    const grain = pencil.getAttribute('fill')!.match(/^url\(#(.+)\)$/)![1]
+    expect(shell.querySelector(`pattern[id="${grain}"] path`)!.getAttribute('fill')).toBe('#4b4246')
+
+    press('Brush pen')
+    press('Red ink')
+    draw([300, 300], [400, 400])
+    expect(inked()[1].getAttribute('fill')).toBe('#b4473a')
+    expect(inked()[1].hasAttribute('stroke')).toBe(false)
+  })
+
+  it('keeps a stroke whose block is gone without showing it', () => {
+    press('Pens')
+    press('Marker')
+    draw([10, 10], [200, 100])
+    const [stroke] = keptInk('/a')
+    keepChange('/gone', { added: [stroke, { ...stroke, id: 'lost', at: { ...stroke.at, block: 0, starts: 'A block that was here' } }], removed: [] })
+    mount('/gone')
+    expect(inked().map((path) => path.getAttribute('data-stroke'))).toEqual([stroke.id])
+    expect(keptInk('/gone')).toHaveLength(2)
+  })
+
+  it('lays every stroke drawn before the fonts loaded again once they have', async () => {
+    let loaded = () => {}
+    const ready = new Promise<void>((resolve) => (loaded = resolve))
+    Object.defineProperty(document, 'fonts', { configurable: true, value: { ready } })
+    onTestFinished(() => void Reflect.deleteProperty(document, 'fonts'))
+    press('Pens')
+    press('Marker')
+    draw([10, 10], [200, 10])
+    draw([10, 300], [200, 300])
+    expect(inked().map((path) => path.getAttribute('d'))).toEqual(['M10 10L200 10', 'M10 300L200 300'])
+
+    vi.mocked(Element.prototype.getBoundingClientRect).mockReturnValue(new DOMRect(0, 0, 500, 1000))
+    await act(async () => loaded())
+    expect(inked().map((path) => path.getAttribute('d'))).toEqual(['M5 10L100 10', 'M5 300L100 300'])
+  })
+
+  it('leaves a dot where a hand only trembles', () => {
+    press('Pens')
+    press('Fineliner')
+    draw([10, 10], [10, 10])
+    draw([10, 10], [11, 10])
+    expect(inked()).toHaveLength(2)
+    const [tapped, trembled] = inked().map((path) => path.getAttribute('d'))
+    expect(trembled).toBe(tapped)
+  })
+
+  it('goes on with a stroke while another pointer presses', () => {
+    press('Pens')
+    press('Fineliner')
+    draw([10, 10], [200, 10])
+    point('pointerdown', 10, 10)
+    point('pointerdown', 400, 400, { id: 2 })
+    point('pointerup', 400, 400, { id: 2 })
+    point('pointermove', 200, 10)
+    point('pointerup', 200, 10)
+    const [alone, interrupted] = inked().map((path) => path.getAttribute('d'))
+    expect(inked()).toHaveLength(2)
+    expect(interrupted).toBe(alone)
+  })
+
+  it('goes on with a stroke when another pointer is called off', () => {
+    press('Pens')
+    press('Fineliner')
+    point('pointerdown', 10, 10)
+    point('pointercancel', 400, 400, { id: 2 })
+    point('pointermove', 200, 10)
+    point('pointerup', 200, 10)
+    expect(inked()).toHaveLength(1)
+  })
+
+  it('brings back what was erased by a movement that is called off', () => {
+    press('Pens')
+    press('Marker')
+    draw([10, 10], [200, 10])
+    press('Eraser')
+    point('pointerdown', 100, 0)
+    point('pointermove', 100, 40)
+    expect(inked()).toHaveLength(0)
+    point('pointercancel', 100, 40)
+    expect(inked()).toHaveLength(1)
     expect(keptInk('/a')).toHaveLength(1)
   })
 

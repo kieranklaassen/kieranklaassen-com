@@ -77,6 +77,38 @@ describe('a stroke along a line', () => {
   })
 })
 
+describe('a stroke along text that is indented in its source', () => {
+  it('is anchored to the letters that show, not to the spaces that take up no room', () => {
+    const shell = page(`<p>\n  ${WORDS}</p>`)
+    layOut(new Map([[shell.querySelector('p')!, { x: 0, y: 0, w: 400 }]]))
+    const shown = Range.prototype.getClientRects
+    Range.prototype.getClientRects = function (this: Range) {
+      return this.toString().trim() ? shown.call(this) : ([] as unknown as DOMRectList)
+    }
+    const { at } = anchor([[0, 16, 1], [80, 16, 1]], shell)
+    expect(at.words).toMatchObject({ from: 3, to: 8, x: 30 })
+  })
+})
+
+describe('a level stroke that is not along words', () => {
+  it.each<[string, Point[]]>([
+    ['below the text', [[100, 70, 1], [180, 70, 1]]],
+    ['over one letter', [[101, 16, 1], [109, 16, 1]]],
+  ])('shrinks with its block, in one piece, when it is %s', (_where, points) => {
+    const shell = page(`<p>${WORDS}</p>`)
+    const p = shell.querySelector('p')!
+    const laid = new Map([[p, { x: 0, y: 0, w: 300 }]])
+    layOut(laid)
+    const { at, points: kept } = anchor(points, shell)
+    laid.set(p, { x: 0, y: 0, w: 150 })
+    const placed = place(strokeOf(kept, at), blocksOf(shell), shell)!
+    expect(placed).toHaveLength(1)
+    const [was, now] = [reach(points), reach(placed[0])]
+    expect(now.w).toBeCloseTo(was.w / 2)
+    expect(now.x + now.w / 2).toBeCloseTo((was.x + was.w / 2) / 2)
+  })
+})
+
 describe('a stroke along a line of a tightly set title', () => {
   it('is taken for the line it goes through, not the one whose letters reach into it', () => {
     const shell = page(`<p>${WORDS}${WORDS}</p>`)
@@ -98,6 +130,19 @@ describe('a stroke along words that are no longer there', () => {
     const placed = place(strokeOf(points, at), blocksOf(shell), shell)!
     expect(placed).toHaveLength(1)
     expect(reach(placed[0])).toMatchObject({ x: 500, w: 80 })
+  })
+})
+
+describe('a stroke along words that are not shown', () => {
+  it('stays with its block', () => {
+    const shell = page(`<p>${WORDS}</p>`)
+    layOut(new Map([[shell.querySelector('p')!, { x: 0, y: 0, w: 300 }]]))
+    const { at, points } = anchor(along, shell)
+    expect(at.words).toBeDefined()
+    Range.prototype.getClientRects = () => [] as unknown as DOMRectList
+    const placed = place(strokeOf(points, at), blocksOf(shell), shell)!
+    expect(placed).toHaveLength(1)
+    expect(reach(placed[0])).toMatchObject({ x: 100, w: 80 })
   })
 })
 
@@ -145,6 +190,31 @@ describe('a block', () => {
     expect(place(strokeOf(points, at), blocksOf(gone), gone)).toBeUndefined()
   })
 
+  it('without words is not mistaken for another that took its place', () => {
+    const shell = page('<img>')
+    vi.spyOn(Element.prototype, 'getBoundingClientRect').mockReturnValue(new DOMRect(0, 0, 300, 200))
+    const { at, points } = anchor(round, shell)
+    expect(place(strokeOf(points, at), blocksOf(shell), shell)).toHaveLength(1)
+
+    const later = page(`<p>${WORDS}</p><img>`)
+    expect(place(strokeOf(points, at), blocksOf(later), later)).toBeUndefined()
+  })
+
+  it('is the nearest one', () => {
+    const shell = page(`<p>One${WORDS}</p><p>Two${WORDS}</p>`)
+    const [first, second] = shell.querySelectorAll('p')
+    layOut(new Map([[first, { x: 0, y: 0, w: 400 }], [second, { x: 0, y: 200, w: 400 }]]))
+    expect(anchor(round.map(([x, y, wide]) => [x, y + 140, wide]), shell).at.starts).toBe(`Two${WORDS}`)
+    expect(anchor(round, shell).at.starts).toBe(`One${WORDS}`)
+  })
+
+  it('is the smallest of those that hold the stroke', () => {
+    const shell = page(`<blockquote>Said: <p>${WORDS}</p></blockquote>`)
+    const [quote, p] = shell.querySelectorAll('blockquote, p')
+    layOut(new Map([[quote, { x: 0, y: 0, w: 320 }], [p, { x: 10, y: 0, w: 300 }]]))
+    expect(anchor(round, shell).at.starts).toBe(WORDS)
+  })
+
   it('is never one of the controls', () => {
     const shell = page('<p>One</p><div class="wc-pens"><p>Two</p></div>')
     expect(blocksOf(shell).map((one) => one.textContent)).toEqual(['One'])
@@ -163,5 +233,9 @@ describe('linesOf', () => {
   it('joins the rectangles of one line', () => {
     const rects = [new DOMRect(0, 0, 40, 20), new DOMRect(40, 2, 30, 18), new DOMRect(0, 30, 10, 20)]
     expect(linesOf(rects)).toEqual([{ x: 0, y: 0, w: 70, h: 20 }, { x: 0, y: 30, w: 10, h: 20 }])
+  })
+
+  it('makes no line of a rectangle without width', () => {
+    expect(linesOf([new DOMRect(0, 0, 40, 20), new DOMRect(0, 30, 0, 20)])).toEqual([{ x: 0, y: 0, w: 40, h: 20 }])
   })
 })
