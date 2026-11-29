@@ -333,6 +333,33 @@ describe('interactive square background', () => {
     )
   })
 
+  it.each([
+    ['a window resize', () => window.dispatchEvent(new Event('resize'))],
+    ['a ResizeObserver callback', () => resizeCallback?.()],
+  ])('redraws at once and stays still after %s when reduced motion is enabled', (_source, triggerResize) => {
+    const frames = stubFrames()
+    startSquaresAwayFromTarget()
+    vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true }) as MediaQueryList))
+    act(() => root.render(<SiteShell>Page</SiteShell>))
+    fillRect.mockClear()
+
+    vi.spyOn(HTMLElement.prototype, 'clientWidth', 'get').mockReturnValue(402)
+    triggerResize()
+
+    expect(fillRect).toHaveBeenCalledWith(268, 0, 134, 134)
+    expect(frames.isPending()).toBe(false)
+  })
+
+  it('shows the page without squares where a canvas cannot be drawn on', () => {
+    vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValue(null)
+    const frames = stubFrames()
+
+    act(() => root.render(<SiteShell>Page</SiteShell>))
+
+    expect(container.textContent).toContain('Page')
+    expect(frames.isPending()).toBe(false)
+  })
+
   it('renders at CSS-pixel resolution so the full-page noise filter stays responsive', () => {
     vi.stubGlobal('devicePixelRatio', 2)
 
