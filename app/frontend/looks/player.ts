@@ -50,16 +50,16 @@ export function pitchOf(center: number, degrees: number) {
 
 const SHARES = [1, 0.62, 0.42, 0.36, 0.26, 0.24]
 
-/** How long after the first a voice sounds, a little different every time. */
 const strumOf = (i: number) => i * STRUM * (0.7 + 0.6 * Math.random())
 
 const frequencyOf = (pitch: number) => 440 * 2 ** ((pitch - 69) / 12)
 
-/** The first voice is where the note is, and the others are by turns to the right and the left of it. */
-const panOf = (at: number, i: number) =>
-  Math.max(-1, Math.min(1, at * 1.2 - 0.6 + (i % 2 ? 0.22 : -0.22) * Math.min(i, 1)))
+function panOf(at: number, i: number) {
+  const center = at * 1.2 - 0.6
+  const side = i === 0 ? 0 : i % 2 ? 0.22 : -0.22
+  return Math.max(-1, Math.min(1, center + side))
+}
 
-/** Rises, the first voice quickest, and dies away. */
 function fadingLevel(context: AudioContext, i: number, when: number, tail: number) {
   const level = context.createGain()
   level.gain.setValueAtTime(0, when)
@@ -68,7 +68,6 @@ function fadingLevel(context: AudioContext, i: number, when: number, tail: numbe
   return level
 }
 
-/** Bright at first, and duller as the voice dies away. */
 function closingFilter(context: AudioContext, frequency: number, when: number, tail: number) {
   const soft = context.createBiquadFilter()
   soft.type = 'lowpass'
@@ -77,7 +76,6 @@ function closingFilter(context: AudioContext, frequency: number, when: number, t
   return soft
 }
 
-/** A triangle, and a quiet sine barely more than an octave over it. */
 function startOscillators(context: AudioContext, frequency: number, when: number, tail: number, into: AudioNode) {
   for (const [type, times, share] of [['triangle', 1, 1], ['sine', 2.003, 0.25]] as const) {
     const voice = context.createOscillator()
@@ -150,7 +148,6 @@ export class Instrument {
     })
   }
 
-  /** One voice without the piano: two oscillators through a filter, a level and a place. */
   private strikeWithoutKeys(frequency: number, i: number, when: number, rings: number, at: number) {
     const { context } = this
     const tail = rings * (i === 0 ? 1 : 0.85)
