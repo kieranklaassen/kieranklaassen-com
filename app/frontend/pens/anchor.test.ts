@@ -94,7 +94,7 @@ describe('a level stroke that is not along words', () => {
   it.each<[string, Point[]]>([
     ['below the text', [[100, 70, 1], [180, 70, 1]]],
     ['over one letter', [[101, 16, 1], [109, 16, 1]]],
-  ])('keeps its proportions in its block when it is %s', (_where, points) => {
+  ])('shrinks with its block, in one piece, when it is %s', (_where, points) => {
     const shell = page(`<p>${WORDS}</p>`)
     const p = shell.querySelector('p')!
     const laid = new Map([[p, { x: 0, y: 0, w: 300 }]])
@@ -131,8 +131,10 @@ describe('a stroke along words that are no longer there', () => {
     expect(placed).toHaveLength(1)
     expect(reach(placed[0])).toMatchObject({ x: 500, w: 80 })
   })
+})
 
-  it('stays with its block when they are there but not shown', () => {
+describe('a stroke along words that are not shown', () => {
+  it('stays with its block', () => {
     const shell = page(`<p>${WORDS}</p>`)
     layOut(new Map([[shell.querySelector('p')!, { x: 0, y: 0, w: 300 }]]))
     const { at, points } = anchor(along, shell)

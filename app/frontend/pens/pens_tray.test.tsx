@@ -130,18 +130,18 @@ describe('Pens', () => {
     expect(inked()[1].hasAttribute('stroke')).toBe(false)
   })
 
-  it('keeps a stroke whose words are gone without showing it', () => {
+  it('keeps a stroke whose block is gone without showing it', () => {
     press('Pens')
     press('Marker')
     draw([10, 10], [200, 100])
     const [stroke] = keptInk('/a')
-    keepChange('/gone', { added: [{ ...stroke, at: { ...stroke.at, block: 0, starts: 'Words that were here' } }], removed: [] })
+    keepChange('/gone', { added: [stroke, { ...stroke, id: 'lost', at: { ...stroke.at, block: 0, starts: 'A block that was here' } }], removed: [] })
     mount('/gone')
-    expect(inked()).toHaveLength(0)
-    expect(keptInk('/gone')).toHaveLength(1)
+    expect(inked().map((path) => path.getAttribute('data-stroke'))).toEqual([stroke.id])
+    expect(keptInk('/gone')).toHaveLength(2)
   })
 
-  it('lays every stroke again when the fonts have loaded, those drawn since too', async () => {
+  it('lays every stroke drawn before the fonts loaded again once they have', async () => {
     let loaded = () => {}
     const ready = new Promise<void>((resolve) => (loaded = resolve))
     Object.defineProperty(document, 'fonts', { configurable: true, value: { ready } })
@@ -150,13 +150,11 @@ describe('Pens', () => {
     press('Marker')
     draw([10, 10], [200, 10])
     draw([10, 300], [200, 300])
-    const before = inked().map((path) => path.getAttribute('d'))
+    expect(inked().map((path) => path.getAttribute('d'))).toEqual(['M10 10L200 10', 'M10 300L200 300'])
 
     vi.mocked(Element.prototype.getBoundingClientRect).mockReturnValue(new DOMRect(0, 0, 500, 1000))
     await act(async () => loaded())
-    const after = inked().map((path) => path.getAttribute('d'))
-    expect(after).toHaveLength(2)
-    after.forEach((d, i) => expect(d).not.toBe(before[i]))
+    expect(inked().map((path) => path.getAttribute('d'))).toEqual(['M5 10L100 10', 'M5 300L100 300'])
   })
 
   it('leaves a dot where a hand only trembles', () => {
@@ -164,6 +162,7 @@ describe('Pens', () => {
     press('Fineliner')
     draw([10, 10], [10, 10])
     draw([10, 10], [11, 10])
+    expect(inked()).toHaveLength(2)
     const [tapped, trembled] = inked().map((path) => path.getAttribute('d'))
     expect(trembled).toBe(tapped)
   })
@@ -172,11 +171,11 @@ describe('Pens', () => {
     press('Pens')
     press('Fineliner')
     draw([10, 10], [200, 10])
-    point('pointerdown', 10, 10, { kind: 'pen' })
+    point('pointerdown', 10, 10)
     point('pointerdown', 400, 400, { id: 2 })
     point('pointerup', 400, 400, { id: 2 })
-    point('pointermove', 200, 10, { kind: 'pen' })
-    point('pointerup', 200, 10, { kind: 'pen' })
+    point('pointermove', 200, 10)
+    point('pointerup', 200, 10)
     const [alone, interrupted] = inked().map((path) => path.getAttribute('d'))
     expect(inked()).toHaveLength(2)
     expect(interrupted).toBe(alone)
@@ -185,10 +184,10 @@ describe('Pens', () => {
   it('goes on with a stroke when another pointer is called off', () => {
     press('Pens')
     press('Fineliner')
-    point('pointerdown', 10, 10, { kind: 'pen' })
+    point('pointerdown', 10, 10)
     point('pointercancel', 400, 400, { id: 2 })
-    point('pointermove', 200, 10, { kind: 'pen' })
-    point('pointerup', 200, 10, { kind: 'pen' })
+    point('pointermove', 200, 10)
+    point('pointerup', 200, 10)
     expect(inked()).toHaveLength(1)
   })
 
