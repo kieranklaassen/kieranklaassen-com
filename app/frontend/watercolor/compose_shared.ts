@@ -132,41 +132,67 @@ interface Shore {
   tone?: Tone
 }
 
-export function banks({ width, top, foot, course, random, tone }: Shore): Wash[] {
+/** Pale at the water, darker inland. */
+function bankLight(inland: number, half: number, { width, random }: Shore) {
+  const depth = width < NARROW ? 170 : Math.max(150, width / 2 - half)
+  return clamp(0.98 - 0.92 * smooth(-40, depth, inland) + (random() - 0.5) * 0.36)
+}
+
+/** Changes slowly over the page, and from bank to bank. */
+function bankWarmth(cx: number, cy: number, turn: number, random: Random) {
+  return 0.5 + 0.36 * Math.sin((cx / 900) * 2.1 - (cy / 900) * 2.2 + turn) + (random() - 0.5) * 0.8
+}
+
+function bankInks(light: number, warmth: number, { random, tone }: Shore): [RGB, RGB] {
+  const near = (reach: number) => (tone ? tone.warmth + (warmth - 0.5) * reach : warmth)
+  return [pigment(light, near(0.3)), pigment(clamp(light + 0.08), near(0.7) + 0.4 * (random() - 0.5))]
+}
+
+function bankWash(cell: Rect, rowSeed: number, turn: number, shore: Shore): Wash | undefined {
+  const { top, course, random } = shore
+  const cx = cell.x + cell.w / 2
+  const cy = cell.y + cell.h / 2
+  const [middle, half] = courseAt(course, cy + 30)
+  const inland = Math.abs(cx - middle) - half
+  // chance is drawn for a bank under water too, though it is not laid
+  const light = bankLight(inland, half, shore)
+  const warmth = bankWarmth(cx, cy, turn, random)
+  const ashore = inland + cell.w / 2 > -70
+  if (!ashore) return
+  const [ink, ink2] = bankInks(light, warmth, shore)
+  return {
+    ...cell,
+    w: cell.w - 5,
+    kind: Kind.Bank,
+    ink,
+    ink2,
+    density: 0.8 + 0.42 * random(),
+    seed: [rowSeed, random(), random(), random()],
+    extra: [0, 1, 0, 0],
+    from: [cx < middle ? 0 : 1, 0.5],
+    delay: 0.45 * Math.max(0, cy - top) + 350 * random(),
+    lasts: 1500,
+    grow: 0,
+  }
+}
+
+export function banks(shore: Shore): Wash[] {
+  const { width, top, foot, random } = shore
   const washes: Wash[] = []
   const narrow = width < NARROW
   const turn = random() * 6
   let y = top - 90
   while (y < foot) {
-    const rowH = (narrow ? 30 : 48) + (narrow ? 16 : 30) * random()
+    const h = (narrow ? 30 : 48) + (narrow ? 16 : 30) * random()
     const rowSeed = random()
     let x = -40 - 80 * random()
     while (x < width + 20) {
       const w = (narrow ? 60 : 90) + (narrow ? 90 : 200) * random()
-      const cx = x + w / 2
-      const cy = y + rowH / 2
-      const [middle, half] = courseAt(course, cy + 30)
-      const bank = Math.abs(cx - middle) - half
-      const light = clamp(0.98 - 0.92 * smooth(-40, narrow ? 170 : Math.max(150, width / 2 - half), bank) + (random() - 0.5) * 0.36)
-      const wide = 0.5 + 0.36 * Math.sin((cx / 900) * 2.1 - (cy / 900) * 2.2 + turn) + (random() - 0.5) * 0.8
-      const warmth = tone ? tone.warmth + (wide - 0.5) * 0.3 : wide
-      if (bank + w / 2 > -70)
-        washes.push({
-          x, y, w: w - 5, h: rowH,
-          kind: Kind.Bank,
-          ink: pigment(light, warmth),
-          ink2: pigment(clamp(light + 0.08), (tone ? tone.warmth + (wide - 0.5) * 0.7 : warmth) + 0.4 * (random() - 0.5)),
-          density: 0.8 + 0.42 * random(),
-          seed: [rowSeed, random(), random(), random()],
-          extra: [0, 1, 0, 0],
-          from: [cx < middle ? 0 : 1, 0.5],
-          delay: 0.45 * Math.max(0, cy - top) + 350 * random(),
-          lasts: 1500,
-          grow: 0,
-        })
+      const wash = bankWash({ x, y, w, h }, rowSeed, turn, shore)
+      if (wash) washes.push(wash)
       x += w
     }
-    y += rowH * 0.98
+    y += h * 0.98
   }
   return washes
 }
