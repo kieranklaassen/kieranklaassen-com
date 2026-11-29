@@ -1131,6 +1131,41 @@ describe('laySheet', () => {
       expect(canvases().some((canvas) => before.includes(canvas))).toBe(false)
     })
 
+    it('is not laid where a canvas gives nothing to paint with, and paints the tiles it has', async () => {
+      const context = {} as CanvasRenderingContext2D
+      vi.mocked(HTMLCanvasElement.prototype.getContext).mockReturnValueOnce(context as never).mockReturnValueOnce(null)
+      const { shell, canvases, scrollTo } = await lay([], { height: 1500 })
+      expect(canvases()).toHaveLength(1)
+      expect(shell.dataset.painted).toBeUndefined()
+      expect(rafQueue.size).toBe(0)
+
+      scrollTo(0)
+      runFrames(0)
+      expect(fakePainter.paint).toHaveBeenCalledTimes(1)
+    })
+
+    it('paints again only what moved, in every tile it reaches', async () => {
+      const settled = { grow: 1, kind: Kind.Pencil }
+      const washes = [makeWash({ ...settled, y: 300, w: 600, h: 50 }), makeWash({ ...settled, x: 400, y: 450, h: 100 })]
+      const { shell } = await lay(washes, { height: 1500 })
+      for (let now = 0; rafQueue.size; now += 5000) runFrames(now)
+      fakePainter.paint.mockClear()
+
+      window.dispatchEvent(new Event('wc:again'))
+      runFrames(20_000)
+      const again = fakePainter.paint.mock.calls.map(([, tile, rect]) => ({ tile: tile.y as number, ...(rect as { x: number; y: number; w: number; h: number }) }))
+      expect(again.map(({ tile }) => tile)).toEqual([0, 512])
+      const [both, second] = again
+      expect(both.x).toBeLessThanOrEqual(40)
+      expect(both.x + both.w).toBeGreaterThanOrEqual(640)
+      expect(both.x + both.w).toBeLessThan(1000)
+      expect(both.y).toBeLessThanOrEqual(300)
+      expect(both.y).toBeGreaterThan(0)
+      expect(both.y + both.h).toBeGreaterThanOrEqual(550)
+      expect(second.x).toBeGreaterThan(100)
+      expect(shell.dataset.painted).toBe('')
+    })
+
     it('paints as sharp as the screen, but no sharper than watercolor needs', async () => {
       Object.defineProperty(window, 'devicePixelRatio', { configurable: true, value: 1.5 })
       const sharp = await lay([])
