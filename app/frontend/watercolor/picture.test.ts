@@ -3,7 +3,7 @@ import { afterEach, describe, expect, it, vi } from 'vitest'
 import type { Pigment, Shape } from '../art/pictures'
 import { Cutter } from './mask'
 import { Kind, type RGB, type Rect } from './painter'
-import { DETAIL, WHOLE, fitted, groundOf, laid, plate, runsOff } from './picture'
+import { DETAIL, WHOLE, fitted, groundOf, laid, plate, plateFor, runsOff } from './picture'
 import { seeded } from './pigments'
 
 function expectValidRgb(rgb: RGB) {
@@ -290,5 +290,26 @@ describe('runsOff, laid, and plate', () => {
     const fallback = plate(box, 'unlisted-article-slug', new Cutter(), seeded(19), true)
     expect(fallback.some((w) => w.kind === Kind.Square)).toBe(true)
     expect(fallback.some((w) => w.kind === Kind.Letter)).toBe(true)
+  })
+
+  it('plateFor leaves the paper bare under a shape marked bare, and paints up to it', () => {
+    const at: Rect = { x: 100, y: 50, w: 640, h: 400 }
+    const oval: Rect = { x: 70, y: 20, w: 60, h: 40 }
+    stubCanvas(new Map([['plate-oval', oval]]))
+    const ground = (bare: boolean) =>
+      plateFor(at, { ground: () => [0.8, 0.5], shapes: [{ d: 'plate-oval', ink: [0.9, 0.9], bare }], details: [] }, new Cutter(), seeded(3)).filter((w) => w.kind === Kind.Square)
+    // how far the middle of a square is from that of the oval: 1 on its edge, at 4 pixels a unit
+    const away = (w: Rect) => Math.hypot(((w.x + w.w / 2 - at.x) / 4 - 100) / 30, ((w.y + w.h / 2 - at.y) / 4 - 40) / 20)
+    expect(ground(false).filter((w) => away(w) < 1).length).toBeGreaterThan(5)
+    const left = ground(true)
+    expect(left.filter((w) => away(w) < 1)).toEqual([])
+    expect(left.filter((w) => away(w) < 1.4).length).toBeGreaterThan(5)
+  })
+
+  it('plateFor keeps all of its ground where what is marked bare draws nothing', () => {
+    stubCanvas(new Map())
+    const squares = (bare: boolean) => plateFor({ x: 0, y: 0, w: 320, h: 200 }, { ground: () => [0.8, 0.5], shapes: [{ d: 'plate-nothing', ink: [0.9, 0.9], bare }], details: [] }, new Cutter(), seeded(3))
+    expect(squares(true).length).toBeGreaterThan(20)
+    expect(squares(true)).toEqual(squares(false))
   })
 })
