@@ -4,7 +4,7 @@ import { paintedTitle, parts, vignette, type Parts } from './article_shared'
 import { grown, meets, of, PAPER, type Compose } from './compose_shared'
 import type { Rect, Wash } from './painter'
 import { DETAIL, fitted, groundOf, laid, runsOff, WHOLE } from './picture_core'
-import { clamp, smooth, type Random } from './pigments'
+import { clamp, smooth } from './pigments'
 
 const edgeToEdge = ({ y, h }: Rect, width: number): Rect => ({ x: -10, y, w: width + 20, h })
 
@@ -19,7 +19,7 @@ function paintingGround(picture: Rect, drawing: Picture, width: number, { boxes,
   })
 }
 
-/** Where the drawing goes on the painting. What runs off its sheet runs off the window. */
+/** What runs off its sheet runs off the window. */
 function drawingPlace(picture: Rect, drawing: Picture, width: number, narrow: boolean) {
   const off = runsOff(drawing.shapes)
   if (narrow) return fitted(off ? { ...picture, x: -6, w: width + 12 } : { ...picture, x: picture.x + 12, w: picture.w - 24 })
@@ -36,7 +36,7 @@ function painting(picture: Rect, drawing: Picture, width: number, all: Parts): W
 }
 
 /** The squares that come loose from the painting and fall a little way down the page. */
-function looseSquares(picture: Rect, prose: Rect | undefined, drawing: Picture, width: number, random: Random): Wash[] {
+function looseSquares(picture: Rect, drawing: Picture, width: number, { prose, random }: Parts): Wash[] {
   const below = { x: 0, y: picture.y + picture.h, w: width, h: 380 }
   return groundOf(below, (u) => drawing.ground(u, 1), 46, random, 0, (cell, u, v) => (prose && meets(grown(cell, 46), prose)) || random() > 0.5 * (1 - v) ** 2 * (0.2 + Math.abs(u - 0.5) * 1.6))
 }
@@ -50,7 +50,6 @@ function headingDetails({ key, headings, cutter, random }: Parts): Wash[] {
   })
 }
 
-/** The foot of the page: ground from edge to edge, and a row of details on it. */
 function footWashes(foot: Rect, drawing: Picture, width: number, { narrow, cutter, random }: Parts): Wash[] {
   const washes = groundOf(edgeToEdge(foot, width), (u) => drawing.ground(u, 1), narrow ? 34 : 56, random, 0.4, (_, __, v) => random() > 0.25 + 0.75 * v)
   const side = Math.min(foot.h * 0.94, 190)
@@ -65,14 +64,14 @@ function footWashes(foot: Rect, drawing: Picture, width: number, { narrow, cutte
 // Wide: the top of the page is the painting from edge to edge, and it lets the title have bare paper.
 export const wide: Compose = (page) => {
   const all = parts(page)
-  const { key, picture, title, prose, cutter, random, narrow, boxes } = all
+  const { key, picture, title, cutter, random, narrow, boxes } = all
   const { width } = page
   const drawing = localPictureOf(key)
   const foot = of(boxes, 'foot')[0]
   const washes: Wash[] = []
   if (picture) washes.push(...painting(picture, drawing, width, all))
   if (title) washes.push(...paintedTitle(title, page, cutter, random, 300))
-  if (picture && !narrow) washes.push(...looseSquares(picture, prose, drawing, width, random))
+  if (picture && !narrow) washes.push(...looseSquares(picture, drawing, width, all))
   if (!narrow) washes.push(...headingDetails(all))
   if (foot) washes.push(...footWashes(foot, drawing, width, all))
   return { washes, paper: PAPER, mask: cutter.sheet() }
