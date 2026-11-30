@@ -157,6 +157,30 @@ describe('Pens', () => {
     expect(inked().map((path) => path.getAttribute('d'))).toEqual(['M5 10L100 10', 'M5 300L100 300'])
   })
 
+  it('lays the ink again when the page is laid out anew', () => {
+    press('Pens')
+    press('Marker')
+    draw([10, 10], [200, 10])
+    expect(inked()[0].getAttribute('d')).toBe('M10 10L200 10')
+
+    vi.mocked(Element.prototype.getBoundingClientRect).mockReturnValue(new DOMRect(0, 0, 500, 1000))
+    act(() => void shell.dispatchEvent(new CustomEvent('wc:laid')))
+    expect(inked()[0].getAttribute('d')).toBe('M5 10L100 10')
+  })
+
+  it('shows a stroke once, while it is drawn and once it is kept', () => {
+    const lines = () => shell.querySelectorAll('.wc-ink svg > path')
+    press('Pens')
+    press('Highlighter')
+    point('pointerdown', 10, 10)
+    point('pointermove', 200, 10)
+    expect(lines()).toHaveLength(1)
+    expect(inked()).toHaveLength(0)
+    point('pointerup', 200, 10)
+    expect(inked()).toHaveLength(1)
+    expect(lines()).toHaveLength(1)
+  })
+
   it('leaves a dot where a hand only trembles', () => {
     press('Pens')
     press('Fineliner')
@@ -232,6 +256,24 @@ describe('Pens', () => {
     expect(inked()).toHaveLength(2)
   })
 
+  it('takes back the stroke before with the press of Undo after the one that brings back a rub', () => {
+    press('Pens')
+    press('Marker')
+    draw([10, 10], [200, 10])
+    draw([10, 300], [200, 300])
+    const drawnFirst = keptInk('/a')[0].id
+    press('Eraser')
+    point('pointerdown', 100, 0)
+    point('pointermove', 100, 40)
+    point('pointermove', 100, 320)
+    point('pointerup', 100, 320)
+    expect(keptInk('/a')).toEqual([])
+    press('Undo')
+    expect(keptInk('/a')).toHaveLength(2)
+    press('Undo')
+    expect(keptInk('/a').map(({ id }) => id)).toEqual([drawnFirst])
+  })
+
   it('brings back what a finger erased when it was the first of two', () => {
     vi.stubGlobal('scrollBy', vi.fn())
     press('Pens')
@@ -303,6 +345,39 @@ describe('Pens', () => {
     point('pointerdown', 100, 100, finger(3))
     point('pointermove', 180, 100, finger(3))
     point('pointerup', 180, 100, finger(3))
+    expect(inked()).toHaveLength(1)
+  })
+
+  it('draws with one finger after another was called off', () => {
+    const scrolled = vi.fn()
+    vi.stubGlobal('scrollBy', scrolled)
+    press('Pens')
+    press('Marker')
+    point('pointerdown', 100, 400, { id: 1, kind: 'touch' })
+    point('pointercancel', 100, 400, { id: 1, kind: 'touch' })
+    point('pointerdown', 100, 100, { id: 2, kind: 'touch' })
+    point('pointermove', 180, 160, { id: 2, kind: 'touch' })
+    point('pointerup', 180, 160, { id: 2, kind: 'touch' })
+    expect(scrolled).not.toHaveBeenCalled()
+    expect(inked()).toHaveLength(1)
+  })
+
+  it.each([
+    ['Escape', () => act(() => void window.dispatchEvent(new KeyboardEvent('keydown', { key: 'Escape' })))],
+    ['Put down', () => press('Put down')],
+  ])('draws with one finger after %s with two fingers on the page', (_, putDown) => {
+    const scrolled = vi.fn()
+    vi.stubGlobal('scrollBy', scrolled)
+    press('Pens')
+    press('Marker')
+    point('pointerdown', 100, 400, { id: 1, kind: 'touch' })
+    point('pointerdown', 200, 400, { id: 2, kind: 'touch' })
+    putDown()
+    press('Marker')
+    point('pointerdown', 100, 100, { id: 3, kind: 'touch' })
+    point('pointermove', 180, 160, { id: 3, kind: 'touch' })
+    point('pointerup', 180, 160, { id: 3, kind: 'touch' })
+    expect(scrolled).not.toHaveBeenCalled()
     expect(inked()).toHaveLength(1)
   })
 
