@@ -32,7 +32,6 @@ export function telling(showing: () => Showing, washes: () => Wash[]) {
     })
   }
 
-  /** Tells that a wash begins to be laid. */
   const tellLaid = (wash: Wash, lasts: number) => tell(wash, wash.kind === Kind.Letter && wash.index === undefined ? 'square' : GESTURE[wash.kind], lasts)
 
   /** What the window holds, weighed by how much of it there is. */
