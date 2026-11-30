@@ -13,9 +13,9 @@ describe('Fingers', () => {
   it('leaves one finger and any mouse to draw', () => {
     const fingers = new Fingers()
     expect(fingers.press(mouse)).toBe(false)
+    expect(fingers.move(mouse)).toBe(false)
     expect(fingers.press(touch(1, 100))).toBe(false)
     expect(fingers.move(touch(1, 80))).toBe(false)
-    expect(fingers.move(mouse)).toBe(false)
     expect(scrolled).not.toHaveBeenCalled()
   })
 
