@@ -83,6 +83,37 @@ interface Margin {
   first: number
 }
 
+/** Small details that came along with a piece, strewn over `gap` from `top` down. */
+function strewn({ left, right, gap }: Margin, top: number, drawing: Picture, index: number, { cutter, random }: Parts): Wash[] {
+  const room = right - left
+  return Array.from({ length: room > 260 ? 3 : 1 }, (_, n) => {
+    const s = 30 + Math.min(54, room * 0.16) * random()
+    const at = square(left + (room - s) * random(), top + 16 + (gap - s - 20) * random(), s)
+    return detail(at, drawing, index + n, cutter, random, 400)
+  }).flat()
+}
+
+/** Pieces of the painting all the way down a margin, as far as `foot`. */
+function hung(margin: Margin, foot: number, drawing: Picture, taken: Rect[], all: Parts): Wash[] {
+  const { left, right, top, least, most, gap, first } = margin
+  const { key, cutter, random } = all
+  const washes: Wash[] = []
+  const room = right - left
+  if (room < 70) return washes
+  let i = first
+  for (let y = top; y < foot - least; i++) {
+    const side = Math.min(room, least + (most - least) * random())
+    const x = left + (room - side) * random()
+    if (y + side > foot + 60) break
+    const at = square(x, y, side)
+    washes.push(...(i % 3 === 2 ? detail(at, drawing, i, cutter, random, 200) : vignette(at, key, i, cutter, random)))
+    washes.push(...flown(grown(at, 50), 6, key, taken, random))
+    washes.push(...strewn(margin, y + side, drawing, i + 1, all))
+    y += side + gap * (0.8 + 0.4 * random())
+  }
+  return washes
+}
+
 // Around: the title from edge to edge, and pieces of the painting in both margins all the way down.
 export const around: Compose = (page) => {
   const all = parts(page)
@@ -95,28 +126,11 @@ export const around: Compose = (page) => {
   if (title) washes.push(...flown(grown(title, 60), narrow ? 8 : 22, key, taken, random))
   if (prose && !narrow) {
     const foot = prose.y + prose.h
-    const down = ({ left, right, top, least, most, gap, first }: Margin) => {
-      const room = right - left
-      if (room < 70) return
-      let i = first
-      for (let y = top; y < foot - least; i++) {
-        const side = Math.min(room, least + (most - least) * random())
-        const x = left + (room - side) * random()
-        if (y + side > foot + 60) break
-        const at = square(x, y, side)
-        washes.push(...(i % 3 === 2 ? detail(at, drawing, i, cutter, random, 200) : vignette(at, key, i, cutter, random)))
-        washes.push(...flown(grown(at, 50), 6, key, taken, random))
-        // small ones that came along with it
-        for (let n = 0; n < (room > 260 ? 3 : 1); n++) {
-          const s = 30 + Math.min(54, room * 0.16) * random()
-          const small = square(left + (room - s) * random(), y + side + 16 + (gap - s - 20) * random(), s)
-          washes.push(...detail(small, drawing, i + 1 + n, cutter, random, 400))
-        }
-        y += side + gap * (0.8 + 0.4 * random())
-      }
-    }
-    down({ left: prose.x + prose.w + 64, right: page.width - 30, top: (picture ? picture.y + picture.h : prose.y) + 120, least: 200, most: 360, gap: 230, first: 0 })
-    down({ left: 28, right: prose.x - 44, top: prose.y + 260, least: 110, most: 170, gap: 420, first: 1 })
+    const margins: Margin[] = [
+      { left: prose.x + prose.w + 64, right: page.width - 30, top: (picture ? picture.y + picture.h : prose.y) + 120, least: 200, most: 360, gap: 230, first: 0 },
+      { left: 28, right: prose.x - 44, top: prose.y + 260, least: 110, most: 170, gap: 420, first: 1 },
+    ]
+    for (const margin of margins) washes.push(...hung(margin, foot, drawing, taken, all))
   }
   if (narrow)
     headings.forEach((heading, i) => {
