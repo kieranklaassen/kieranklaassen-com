@@ -1,5 +1,6 @@
 import type { Compose, Composition, PaintBox } from './compose_shared'
 import { ear, type Gesture } from '../sound/ear'
+import { Moving } from './moving'
 import { clamp, seeded } from './pigments'
 import { Kind, Painter, type RGB, type Wash } from './painter'
 import { splash } from './splash'
@@ -8,7 +9,6 @@ import { Tiles } from './tiles'
 // Watercolor is soft: past this many device pixels a page pixel, more only costs.
 const MOST_PIXELS = 1.75
 const LAYS_OVER = 1500
-const DROP_LASTS = 1700
 const MOST_SPLASHES = 12
 // A window as tall as this is not looked through but looked at, as a page laid out on a board is.
 const BOARD = 1600
@@ -18,21 +18,6 @@ const BOARD_PIXELS = 6_000_000
 const DRAWN_ON = '.wc-ink, .wc-pens'
 
 const GESTURE: Record<Kind, Gesture> = { [Kind.Square]: 'square', [Kind.Pencil]: 'square', [Kind.Letter]: 'letter', [Kind.Puddle]: 'puddle', [Kind.Bank]: 'bank', [Kind.Run]: 'run' }
-
-type Drop = NonNullable<Wash['drop']>
-
-interface Moving {
-  wash: Wash
-  start: number
-  lasts: number
-  kind: 'lay' | 'flood' | 'drop'
-  goal?: number
-  began?: number
-  drop?: Drop
-  told?: boolean
-}
-
-const ease = (t: number) => 1 - (1 - t) ** 3
 
 const lightOf = ([r, g, b]: RGB) => clamp(r * 0.3 + g * 0.5 + b * 0.2)
 const warmthOf = ([r, , b]: RGB) => clamp(0.5 + (r - b) * 0.9)
@@ -71,7 +56,7 @@ export function laySheet(sheet: HTMLElement, compose: Compose | Promise<Compose>
   let composition: Composition = { washes: [], paper: [1, 1, 1] }
   const tiles = new Tiles(sheet)
   let waiting = new Set<Wash>()
-  let moving: Moving[] = []
+  const moving = new Moving()
   let frameAsked = 0
   let composeAsked = 0
   let gone = false
@@ -117,44 +102,24 @@ export function laySheet(sheet: HTMLElement, compose: Compose | Promise<Compose>
       if (wash.y > bottom + 40 || wash.y + wash.h < top - 40) continue
       waiting.delete(wash)
       const delay = (wash.delay ?? 0) * (first ? 1 : 0.35)
-      moving.push({ wash, kind: 'lay', start: now + delay, lasts: wash.lasts ?? LAYS_OVER })
+      moving.lay(wash, now + delay, wash.lasts ?? LAYS_OVER)
     }
     first = false
   }
 
-  const move = (now: number) => {
-    const still: Moving[] = []
-    for (const one of moving) {
-      const t = clamp((now - one.start) / one.lasts)
-      if (now >= one.start) {
-        if (!one.told) {
-          one.told = true
-          if (one.kind === 'lay') tell(one.wash, one.wash.kind === Kind.Letter && one.wash.index === undefined ? 'square' : GESTURE[one.wash.kind], one.lasts)
-        }
-        if (one.kind === 'lay') one.wash.grow = Math.max(0.001, ease(t))
-        if (one.kind === 'flood') one.wash.grow = Math.max(0, (one.began ?? 0) + ((one.goal ?? 0) - (one.began ?? 0)) * ease(t))
-        if (one.kind === 'drop' && one.drop) {
-          const [x, y, radius, strength] = one.drop
-          one.wash.drop = [x, y, 5 + (radius - 5) * ease(t), strength * clamp(t * 5)]
-        }
-        tiles.spoil(one.wash)
-      }
-      if (t < 1) still.push(one)
-    }
-    moving = still
-  }
+  const tellLaid = (wash: Wash, lasts: number) => tell(wash, wash.kind === Kind.Letter && wash.index === undefined ? 'square' : GESTURE[wash.kind], lasts)
 
   const frame = (now: number) => {
     frameAsked = 0
     if (gone || tiles.empty) return
     startSeen(now)
-    move(now)
+    moving.step(now, tellLaid, (wash) => tiles.spoil(wash))
     const owed = tiles.paint(painter, composition.washes, ratio, {
       ...showing(),
       margin: window.innerHeight * 0.75,
       board: window.innerHeight > BOARD,
     })
-    if (moving.length || owed) ask()
+    if (!moving.empty || owed) ask()
   }
 
   const measure = (): PaintBox[] => {
@@ -188,7 +153,7 @@ export function laySheet(sheet: HTMLElement, compose: Compose | Promise<Compose>
     painter.setPaper(composition.paper)
     if (composition.course) painter.setCourse(composition.course)
     if (composition.mask) painter.setMask(composition.mask.width, composition.mask.height, composition.mask.field)
-    moving = []
+    moving.clear()
     waiting = new Set()
     splashes = []
     for (const wash of composition.washes) {
@@ -223,11 +188,6 @@ export function laySheet(sheet: HTMLElement, compose: Compose | Promise<Compose>
     return { x, y, wash }
   }
 
-  const dropOn = (wash: Wash, drop: Drop, after = 0) => {
-    moving = moving.filter((one) => !(one.kind === 'drop' && one.wash === wash))
-    moving.push({ wash, kind: 'drop', start: performance.now() + after, lasts: DROP_LASTS, drop })
-  }
-
   // A drop of water where the pointer comes into a wash: it pushes the pigment out to a ring.
   const fall = (event: PointerEvent) => {
     if (event.type === 'pointermove' && event.pointerType === 'touch') return
@@ -238,7 +198,7 @@ export function laySheet(sheet: HTMLElement, compose: Compose | Promise<Compose>
     const { x, y, wash } = at(event)
     if (wash && (wash !== under || event.type === 'pointerdown')) {
       const radius = Math.min(64, 12 + 0.3 * Math.min(wash.w, wash.h))
-      dropOn(wash, [x, y, radius, 1])
+      moving.drop(wash, [x, y, radius, 1], performance.now())
       tell(wash, 'drop')
       ask()
     }
@@ -256,12 +216,12 @@ export function laySheet(sheet: HTMLElement, compose: Compose | Promise<Compose>
     splashes.push(washes)
     composition.washes.push(...washes)
     const now = performance.now()
-    for (const one of washes) moving.push({ wash: one, kind: 'lay', start: now + (one.delay ?? 0), lasts: one.lasts ?? 400, told: true })
+    for (const one of washes) moving.lay(one, now + (one.delay ?? 0), one.lasts ?? 400, true)
     tell(washes[0], 'splash')
     for (const old of splashes.splice(0, splashes.length - MOST_SPLASHES)) {
       const gone = new Set(old)
       composition.washes = composition.washes.filter((one) => !gone.has(one))
-      moving = moving.filter((one) => !gone.has(one.wash))
+      moving.forget(gone)
       for (const one of old) tiles.spoil(one)
     }
     ask()
@@ -275,7 +235,7 @@ export function laySheet(sheet: HTMLElement, compose: Compose | Promise<Compose>
     if (!wash) return
     tell(wash, 'rain')
     if (reduced) return
-    dropOn(wash, [wash.x + wash.w * (0.3 + 0.4 * Math.random()), wash.y + wash.h * (0.3 + 0.4 * Math.random()), Math.min(30, 6 + 0.22 * Math.min(wash.w, wash.h)), 0.9])
+    moving.drop(wash, [wash.x + wash.w * (0.3 + 0.4 * Math.random()), wash.y + wash.h * (0.3 + 0.4 * Math.random()), Math.min(30, 6 + 0.22 * Math.min(wash.w, wash.h)), 0.9], performance.now())
     ask()
   }
 
@@ -298,7 +258,7 @@ export function laySheet(sheet: HTMLElement, compose: Compose | Promise<Compose>
   // The page is painted again, from bare paper.
   const again = () => {
     if (reduced) return
-    moving = []
+    moving.clear()
     first = true
     for (const wash of composition.washes) {
       if (wash.flood) continue
@@ -322,7 +282,7 @@ export function laySheet(sheet: HTMLElement, compose: Compose | Promise<Compose>
       const y = line + off * share
       const wash = i === 0 ? own : composition.washes.filter((w) => w.kind === 0 && !w.flood && holds(w, x, y)).pop()
       if (!wash) return
-      dropOn(wash, [x, y, Math.min(34, own.h * (i === 0 ? 0.5 : 0.42)), i === 0 ? 1 : 1.1], i * 60)
+      moving.drop(wash, [x, y, Math.min(34, own.h * (i === 0 ? 0.5 : 0.42)), i === 0 ? 1 : 1.1], performance.now() + i * 60)
     })
     ask()
   }
@@ -346,8 +306,7 @@ export function laySheet(sheet: HTMLElement, compose: Compose | Promise<Compose>
       const { x, y } = pointOf(event)
       wash.from = [clamp((x - wash.x) / wash.w), clamp((y - wash.y) / wash.h)]
     }
-    moving = moving.filter((one) => one.wash !== wash)
-    moving.push({ wash, kind: 'flood', start: performance.now(), lasts: reduced ? 1 : goal ? 900 : 500, goal, began: wash.grow })
+    moving.flood(wash, performance.now(), reduced ? 1 : goal ? 900 : 500, goal)
     if (goal) tell(wash, 'flood', 900)
     ask()
   }
