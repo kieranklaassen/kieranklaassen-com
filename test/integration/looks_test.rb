@@ -28,6 +28,26 @@ class LooksTest < ActionDispatch::IntegrationTest
     assert_empty cookies[:look].to_s
   end
 
+  test "a remembered look nobody made falls back to one long page" do
+    cookies[:look] = "nonsense"
+    get about_path
+    assert_match(/(?:"|&quot;)look(?:"|&quot;):(?:"|&quot;)long/, response.body)
+  end
+
+  test "the looks are there to choose from once one is remembered" do
+    get root_path(look: "estuary")
+    get about_path
+    assert_match(/(?:"|&quot;)chooseLook(?:"|&quot;):true/, response.body)
+  end
+
+  test "the looks are put away on request and the look is still remembered" do
+    get root_path(look: "estuary")
+    get about_path(chooser: "0")
+    assert_match(/(?:"|&quot;)chooseLook(?:"|&quot;):false/, response.body)
+    assert_match(/(?:"|&quot;)look(?:"|&quot;):(?:"|&quot;)estuary/, response.body)
+    assert_equal "estuary", cookies[:look]
+  end
+
   test "an article is laid out edge to edge unless another layout is chosen" do
     get PostRepository.all.first.path, params: { look: "rooms" }
     assert_match(/(?:"|&quot;)art(?:"|&quot;):(?:"|&quot;)wide/, response.body)
@@ -41,6 +61,12 @@ class LooksTest < ActionDispatch::IntegrationTest
     assert_match(/(?:"|&quot;)art(?:"|&quot;):(?:"|&quot;)river/, response.body)
     get second.path, params: { art: "nonsense" }
     assert_equal "river", cookies[:art]
+  end
+
+  test "a remembered layout nobody made falls back to edge to edge" do
+    cookies[:art] = "nonsense"
+    get PostRepository.all.first.path, params: { look: "rooms" }
+    assert_match(/(?:"|&quot;)art(?:"|&quot;):(?:"|&quot;)wide/, response.body)
   end
 
   test "only the score is handed every thought" do
