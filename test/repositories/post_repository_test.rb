@@ -124,7 +124,7 @@ class PostRepositoryTest < ActiveSupport::TestCase
     end
   end
 
-  %w[title description categories].each do |field|
+  %w[title date description categories].each do |field|
     {
       "missing" => "",
       "non-string" => "#{field}: 42\n",
