@@ -1,7 +1,12 @@
 source "https://rubygems.org"
 
-# Bundle edge Rails instead: gem "rails", github: "rails/rails", branch: "main"
-gem "rails", "~> 8.1.3"
+# Only the Rails frameworks config/application.rb loads. To load another one
+# there, add its gem here.
+gem "railties", "~> 8.1.3"
+gem "actionpack", "~> 8.1.3"
+gem "actionview", "~> 8.1.3"
+gem "activemodel", "~> 8.1.3"
+gem "activesupport", "~> 8.1.3"
 # The modern asset pipeline for Rails [https://github.com/rails/propshaft]
 gem "propshaft"
 # Use the Puma web server [https://github.com/puma/puma]
