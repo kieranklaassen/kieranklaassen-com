@@ -694,6 +694,14 @@ describe('laySheet', () => {
 
     const point = (type: string, clientX = 0, clientY = 0) => new PointerEvent(type, { bubbles: true, clientX, clientY })
 
+    it('keeps the newer sheet audible when the older sheet leaves', async () => {
+      const older = await laid([makeWash({ ink: [0, 0, 0] })])
+      await laid([makeWash({ ink: [1, 1, 1] })])
+
+      older.leave()
+      expect(ear.view?.()).toEqual({ light: 1, warmth: 0.5 })
+    })
+
     it('drops water on the topmost open wash under the pointer', async () => {
       const below = makeWash()
       const open = makeWash()
@@ -788,17 +796,23 @@ describe('laySheet', () => {
       runFrames(10_900)
       expect(wash.from).toEqual([0.25, 0.75])
       expect(wash.grow).toBe(1)
+      expect(ear.view?.()).toBeUndefined()
 
       link.dispatchEvent(point('pointerout'))
       runFrames(10_500)
       expect(wash.grow).toBe(0)
     })
 
-    it('weighs the light and warmth of what the window holds', async () => {
-      await laid([makeWash({ w: 100, h: 100, ink: [1, 1, 1] }), makeWash({ w: 100, h: 300, ink: [0.5, 0, 0] }), makeWash({ kind: Kind.Pencil, ink: [0, 0, 1] })])
+    it('weighs the light and warmth of visible paint up to 60,000 square pixels per wash', async () => {
+      await laid([
+        makeWash({ w: 100, h: 100, ink: [1, 1, 1] }),
+        makeWash({ w: 100, h: 300, ink: [0.5, 0, 0] }),
+        makeWash({ w: 300, h: 300, ink: [0, 0, 1] }),
+        makeWash({ kind: Kind.Pencil, ink: [0, 0, 1] }),
+      ])
       const view = ear.view?.()
-      expect(view?.light).toBeCloseTo((1 + 3 * 0.15) / 4)
-      expect(view?.warmth).toBeCloseTo((0.5 + 3 * 0.95) / 4)
+      expect(view?.light).toBeCloseTo((1 + 3 * 0.15 + 6 * 0.2) / 10, 6)
+      expect(view?.warmth).toBeCloseTo((0.5 + 3 * 0.95) / 10, 6)
     })
 
     it.each([
@@ -1074,8 +1088,32 @@ describe('laySheet', () => {
       expect(heard.map((one) => one.gesture)).toEqual(['letter', 'square', 'square'])
       expect(heard[0].index).toBe(3)
       expect(heard[2].light).toBe(1)
-      expect(heard[2].size).toBeLessThan(heard[1].size / 5)
+      expect(heard[2].size).toBe(0.01)
       expect(unseen.grow).toBeGreaterThan(0)
+    })
+
+    it('sounds and describes the washes in the current window after scrolling', async () => {
+      const hears = vi.fn()
+      ear.hears = hears
+      const { scrollTo } = await lay([
+        makeWash({ ink: [1, 1, 1] }),
+        makeWash({ kind: Kind.Bank, delay: 3000, ink: [1, 1, 1] }),
+        makeWash({ kind: Kind.Run, y: 3000, ink: [0, 0, 1] }),
+      ])
+      runFrames(0)
+      runFrames(1500)
+      expect(ear.view?.()).toEqual({ light: 1, warmth: 0.5 })
+      expect(hears.mock.calls.map(([wash]) => wash.gesture)).toEqual(['square'])
+
+      scrollTo(3000)
+      runFrames(3000) // The delayed bank begins offscreen as the run starts in view.
+      expect(hears.mock.calls.map(([wash]) => wash.gesture)).toEqual(['square', 'run'])
+      expect(ear.view?.()).toBeUndefined()
+      runFrames(5000)
+      expect(ear.view?.()).toEqual({ light: 0.2, warmth: 0 })
+
+      scrollTo(0)
+      expect(ear.view?.()).toEqual({ light: 1, warmth: 0.5 })
     })
 
     it('tells all there is of a wash: where, how large, how light and warm, how long, and which it is', async () => {
