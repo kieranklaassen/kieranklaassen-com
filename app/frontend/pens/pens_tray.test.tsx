@@ -115,6 +115,27 @@ describe('Pens', () => {
     expect(keptInk('/a')).toHaveLength(1)
   })
 
+  it('keeps the order and pressure of coalesced brush samples through the final move position', () => {
+    press('Pens')
+    press('Brush pen')
+    point('pointerdown', 10, 10, { kind: 'pen' })
+    const pen = { pointerId: 1, pointerType: 'pen', bubbles: true }
+    const coalescedEvents = [
+      new PointerEvent('pointermove', { ...pen, clientX: 30, clientY: 40, pressure: 0.1 }),
+      new PointerEvent('pointermove', { ...pen, clientX: 50, clientY: 20, pressure: 0.9 }),
+    ]
+    const move = new PointerEvent('pointermove', { ...pen, clientX: 70, clientY: 30, pressure: 0.5, coalescedEvents })
+    act(() => void layer().dispatchEvent(move))
+    point('pointerup', 70, 30, { kind: 'pen' })
+
+    const [{ points }] = keptInk('/a')
+    expect(points.map(([x, y]) => [x, y])).toEqual([[10, 10], [30, 40], [50, 20], [70, 30]])
+    const [start, light, heavy, end] = points.map(([, , width]) => width)
+    expect(light).toBeLessThan(start)
+    expect(heavy).toBeGreaterThan(start)
+    expect(end).toBe(start)
+  })
+
   it('draws a pencil in grained graphite, and a brush in plain ink', () => {
     press('Pens')
     press('Pencil')
