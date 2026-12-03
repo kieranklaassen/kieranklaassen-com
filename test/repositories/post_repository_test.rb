@@ -124,7 +124,89 @@ class PostRepositoryTest < ActiveSupport::TestCase
     end
   end
 
+  %w[title date description categories].each do |field|
+    {
+      "missing" => "",
+      "non-string" => "#{field}: 42\n",
+      "empty" => "#{field}: \"\"\n",
+      "blank" => "#{field}: \"  \"\n"
+    }.each do |problem, replacement|
+      test "rejects #{field} that is #{problem}" do
+        Dir.mktmpdir do |directory|
+          path = Pathname(directory).join("invalid-field.md")
+          path.write(post_source.sub(/^#{field}: .*\n/, replacement))
+
+          error = assert_raises(PostRepository::InvalidPostError) do
+            PostRepository.send(:load_post, path)
+          end
+          assert_equal "invalid-field.md: #{field} must be a non-empty string", error.message
+        end
+      end
+    end
+  end
+
+  {
+    "a list" => "- title",
+    "a scalar" => "Just text",
+    "only a comment" => "# title: Test post",
+    "empty" => ""
+  }.each do |description, frontmatter|
+    test "rejects frontmatter that is #{description}" do
+      Dir.mktmpdir do |directory|
+        path = Pathname(directory).join("invalid-frontmatter.md")
+        path.write("---\n#{frontmatter}\n---\n\nBody\n")
+
+        error = assert_raises(PostRepository::InvalidPostError) do
+          PostRepository.send(:load_post, path)
+        end
+        assert_equal "invalid-frontmatter.md: frontmatter must be a mapping", error.message
+      end
+    end
+  end
+
+  test "reads the posts again on every call in development" do
+    with_post_in_environment("development") do |path|
+      assert_equal [ "Test post" ], PostRepository.all.map(&:title)
+
+      path.write(post_source.sub("Test post", "Second reading"))
+      assert_equal [ "Second reading" ], PostRepository.all.map(&:title)
+
+      path.write(post_source.sub("Test post", "Third reading"))
+      assert_equal [ "Third reading" ], PostRepository.all.map(&:title)
+    end
+  end
+
+  %w[test production].each do |environment|
+    test "keeps the first reading of the posts in #{environment}" do
+      with_post_in_environment(environment) do |path|
+        assert_equal [ "Test post" ], PostRepository.all.map(&:title)
+
+        path.write(post_source.sub("Test post", "Second reading"))
+        assert_equal [ "Test post" ], PostRepository.all.map(&:title)
+      end
+    end
+  end
+
   private
+
+  def with_post_in_environment(environment)
+    original_environment = Rails.env
+    original_root = Rails.root
+
+    Dir.mktmpdir do |directory|
+      path = Pathname(directory).join("content/posts/post.md")
+      path.dirname.mkpath
+      path.write(post_source)
+      Rails.application.config.root = directory
+      Rails.env = environment
+
+      yield path
+    ensure
+      Rails.env = original_environment
+      Rails.application.config.root = original_root
+      PostRepository.reset!
+    end
+  end
 
   def post_source(date: "2026-06-25", ai_assisted: false)
     <<~MARKDOWN
