@@ -1078,6 +1078,40 @@ describe('laySheet', () => {
       expect(unseen.grow).toBeGreaterThan(0)
     })
 
+    it('tells all there is of a wash: where, how large, how light and warm, how long, and which it is', async () => {
+      const hears = vi.fn()
+      ear.hears = hears
+      await lay([
+        makeWash({ kind: Kind.Letter, x: 700, w: 100, h: 49, ink: [0.5, 0.25, 0], lasts: 2500, index: 3 }),
+        makeWash({ x: -2000 }),
+        makeWash({ x: 2000, w: 3000, h: 400, ink: [1, 1, 0] }),
+      ])
+      runFrames(0)
+      const [letter, left, right] = hears.mock.calls.map(([one]) => one)
+      expect(letter).toEqual({
+        gesture: 'letter',
+        pan: expect.closeTo(0.5),
+        size: expect.closeTo(0.1),
+        light: expect.closeTo(0.275),
+        warmth: expect.closeTo(0.95),
+        lasts: 2.5,
+        index: 3,
+      })
+      expect([left.pan, right.pan]).toEqual([-1, 1])
+      expect([right.size, right.warmth]).toEqual([1, 1])
+      expect(left.lasts).toBe(1.5)
+    })
+
+    it('sounds each kind of wash as its own gesture, in the order they are laid, and nothing above the window', async () => {
+      const hears = vi.fn()
+      ear.hears = hears
+      const unseen = makeWash({ y: 860 })
+      await lay([makeWash({ kind: Kind.Bank, y: 1100 }), makeWash({ kind: Kind.Run, y: 1100 }), unseen, makeWash({ kind: Kind.Puddle, y: 1100 }), makeWash({ y: 1100 })], { top: 1000 })
+      runFrames(0)
+      expect(hears.mock.calls.map(([one]) => one.gesture)).toEqual(['bank', 'run', 'puddle', 'square'])
+      expect(unseen.grow).toBeGreaterThan(0)
+    })
+
     it('measures what asks for paint from the corner of the sheet', async () => {
       const { shell, sheet } = makeSheet()
       vi.mocked(sheet.getBoundingClientRect).mockReturnValue({ ...sheet.getBoundingClientRect(), left: 10, top: -100 })

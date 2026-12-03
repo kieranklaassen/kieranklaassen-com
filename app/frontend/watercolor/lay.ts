@@ -1,9 +1,10 @@
 import type { Compose, Composition, PaintBox } from './compose_shared'
-import { ear, type Gesture } from '../sound/ear'
+import { ear } from '../sound/ear'
 import { Moving } from './moving'
 import { clamp, seeded } from './pigments'
-import { Kind, Painter, type RGB, type Wash } from './painter'
+import { Painter, type Wash } from './painter'
 import { splash } from './splash'
+import { telling } from './telling'
 import { Tiles } from './tiles'
 
 // Watercolor is soft: past this many device pixels a page pixel, more only costs.
@@ -16,11 +17,6 @@ const BOARD_PIXELS = 6_000_000
 
 // Where somebody draws, the paint keeps still.
 const DRAWN_ON = '.wc-ink, .wc-pens'
-
-const GESTURE: Record<Kind, Gesture> = { [Kind.Square]: 'square', [Kind.Pencil]: 'square', [Kind.Letter]: 'letter', [Kind.Puddle]: 'puddle', [Kind.Bank]: 'bank', [Kind.Run]: 'run' }
-
-const lightOf = ([r, g, b]: RGB) => clamp(r * 0.3 + g * 0.5 + b * 0.2)
-const warmthOf = ([r, , b]: RGB) => clamp(0.5 + (r - b) * 0.9)
 
 const holds = (wash: Wash, x: number, y: number) => x >= wash.x && x < wash.x + wash.w && y >= wash.y && y < wash.y + wash.h
 const takesDrops = (wash: Wash) => !wash.still && !wash.flood && wash.grow > 0.9
@@ -78,22 +74,7 @@ export function laySheet(sheet: HTMLElement, compose: Compose | Promise<Compose>
     return { top, bottom: top + window.innerHeight }
   }
 
-  /** Tells whoever listens what a wash does. Nobody listens until Sound is pressed. */
-  const tell = (wash: Wash, gesture: Gesture, lasts = 0) => {
-    if (!ear.hears) return
-    const { top, bottom } = showing()
-    if (wash.y > bottom || wash.y + wash.h < top) return
-    const pencil = wash.kind === Kind.Pencil
-    ear.hears({
-      gesture,
-      pan: clamp(((wash.x + wash.w / 2) / window.innerWidth) * 2 - 1, -1, 1),
-      size: pencil ? 0.01 : clamp(Math.sqrt(wash.w * wash.h) / 700),
-      light: pencil ? 1 : lightOf(wash.ink),
-      warmth: warmthOf(wash.ink),
-      lasts: lasts / 1000,
-      index: wash.index,
-    })
-  }
+  const { tell, tellLaid, view } = telling(showing, () => composition.washes)
 
   // A wash is laid when it is first seen.
   const startSeen = (now: number) => {
@@ -106,8 +87,6 @@ export function laySheet(sheet: HTMLElement, compose: Compose | Promise<Compose>
     }
     first = false
   }
-
-  const tellLaid = (wash: Wash, lasts: number) => tell(wash, wash.kind === Kind.Letter && wash.index === undefined ? 'square' : GESTURE[wash.kind], lasts)
 
   const frame = (now: number) => {
     frameAsked = 0
@@ -237,22 +216,6 @@ export function laySheet(sheet: HTMLElement, compose: Compose | Promise<Compose>
     if (reduced) return
     moving.drop(wash, [wash.x + wash.w * (0.3 + 0.4 * Math.random()), wash.y + wash.h * (0.3 + 0.4 * Math.random()), Math.min(30, 6 + 0.22 * Math.min(wash.w, wash.h)), 0.9], performance.now())
     ask()
-  }
-
-  // What the window holds, weighed by how much of it there is.
-  const view = () => {
-    const { top, bottom } = showing()
-    let weight = 0
-    let light = 0
-    let warmth = 0
-    for (const w of composition.washes) {
-      if (w.kind === Kind.Pencil || w.flood || w.grow < 0.5 || w.y > bottom || w.y + w.h < top) continue
-      const much = Math.min(w.w * w.h, 60_000)
-      weight += much
-      light += much * lightOf(w.ink)
-      warmth += much * warmthOf(w.ink)
-    }
-    return weight ? { light: light / weight, warmth: warmth / weight } : undefined
   }
 
   // The page is painted again, from bare paper.
