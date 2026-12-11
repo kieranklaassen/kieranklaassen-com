@@ -34,7 +34,7 @@ gem "inertia_rails", "~> 3.24.0"
 gem "vite_rails", "~> 3.11"
 
 # Render the site's trusted, version-controlled Markdown posts.
-gem "commonmarker", "~> 2.8"
+gem "commonmarker", "~> 3.0"
 
 group :development, :test do
   # See https://guides.rubyonrails.org/debugging_rails_applications.html#debugging-with-the-debug-gem
