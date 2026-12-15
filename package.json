@@ -27,5 +27,8 @@
     "vite": "^8.0.0",
     "vite-plugin-ruby": "^5.2.6",
     "vitest": "^4.1.9"
+  },
+  "overrides": {
+    "postcss-selector-parser": "6.1.6"
   }
 }
